@@ -86,6 +86,7 @@ final class HotkeyManager {
     private static let shiftRepeatExtraDelay: TimeInterval = 0.25
     private var healthTimer: Timer?
     private var tapPingPending = false
+    private var tapMissingChecks = 0
 
     private static let kcEscape = CGKeyCode(kVK_Escape)
     private static let kcReturn = CGKeyCode(kVK_Return)
@@ -167,6 +168,15 @@ final class HotkeyManager {
         onCancel?()
         tapThread = nil
         startTapThread()
+    }
+
+    /// Main thread, every second. A reload leaves no tap for a moment, so only three checks in a row count.
+    func tapIsMissing(trusted: Bool) -> Bool {
+        stateLock.lock()
+        let missing = trusted && tap == nil
+        stateLock.unlock()
+        tapMissingChecks = missing ? tapMissingChecks + 1 : 0
+        return tapMissingChecks >= 3
     }
 
     private func uninstallTap() {
