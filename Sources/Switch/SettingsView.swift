@@ -195,6 +195,11 @@ struct SettingsView: View {
                         toggleRow("Include apps with no windows",
                                   "Show running Dock apps that don't currently have any windows. Picking one activates the app.",
                                   $prefs.includeWindowlessApps)
+                        Divider().opacity(0.4)
+                        toggleRow("Leave out Finder with no windows",
+                                  "Finder is listed only while it has a window.",
+                                  $prefs.hideWindowlessFinder)
+                            .inert(!prefs.includeWindowlessApps)
                     }
                 }
 

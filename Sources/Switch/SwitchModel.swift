@@ -298,6 +298,7 @@ final class SwitchModel: ObservableObject {
             let ownBundle = Bundle.main.bundleIdentifier
             let blacklist = SwitchPreferences.shared.blacklist
             let included = SwitchPreferences.shared.includedAppNames
+            let hideFinder = SwitchPreferences.shared.hideWindowlessFinder
             let extras = NSWorkspace.shared.runningApplications
                 .filter {
                     // Included names admit menu-bar apps, never faceless agents (.prohibited).
@@ -307,6 +308,7 @@ final class SwitchModel: ObservableObject {
                         && $0.bundleIdentifier.map(switchableBundles.contains) != true
                         && $0.bundleIdentifier != ownBundle
                         && $0.bundleIdentifier.map(blacklist.contains) != true
+                        && !(hideFinder && $0.bundleIdentifier == "com.apple.finder")
                 }
                 .sorted { ($0.localizedName ?? "") < ($1.localizedName ?? "") }
                 .map { app in
