@@ -124,7 +124,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.startServicesIfNeeded()
-                let tapMissing = self.servicesStarted && self.hotkey?.tapIsMissing(trusted: AXIsProcessTrusted()) == true
+                let trusted = AXIsProcessTrusted()
+                if self.servicesStarted { self.hotkey?.syncTap(trusted: trusted) }
+                let tapMissing = self.servicesStarted && self.hotkey?.tapIsMissing(trusted: trusted) == true
                 self.statusBar?.setWarning(Self.hotkeyWarning(tapMissing: tapMissing))
                 guard let hotkey = self.hotkey, let model = self.model else { return }
                 guard hotkey.isArmed else { return }

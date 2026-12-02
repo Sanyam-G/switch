@@ -86,6 +86,7 @@ final class HotkeyManager {
     private var healthTimer: Timer?
     private var tapPingPending = false
     private var tapMissingChecks = 0
+    private var untrustedChecks = 0
 
     private static let kcEscape = CGKeyCode(kVK_Escape)
     private static let kcReturn = CGKeyCode(kVK_Return)
@@ -156,19 +157,45 @@ final class HotkeyManager {
     // ponytail: leaks the stuck thread instead of killing it; Foundation has no safe way to kill one.
     private func restartTapThread() {
         stateLock.lock()
-        let oldTap = tap
-        tap = nil
-        source = nil
         tapRunLoop = nil
         tapPingPending = false
         stateLock.unlock()
-        if let oldTap { killTap(oldTap) }
+        dropTap()
         Self.log.error("event tap thread stopped responding, restarting it")
         // The old thread may still hold a press the new tap never saw released.
         clearArmed()
         onCancel?()
         tapThread = nil
         startTapThread()
+    }
+
+    /// Main thread. Invalidating the port also removes its source from the tap thread's run loop.
+    private func dropTap() {
+        stateLock.lock()
+        let oldTap = tap
+        tap = nil
+        source = nil
+        stateLock.unlock()
+        if let oldTap { killTap(oldTap) }
+    }
+
+    /// Main thread, every second. macOS can freeze the keyboard while an app holds a live tap it no longer
+    /// has Accessibility for, with no event to say so (#211). Two readings in a row, so one bad answer keeps the tap.
+    func syncTap(trusted: Bool) {
+        guard !trusted else {
+            if untrustedChecks >= 2 { Self.log.notice("Accessibility is back") }
+            untrustedChecks = 0
+            // Not waiting on the 30 s health check, unless macOS keeps refusing: no tap attempt every second forever.
+            if tapMissingChecks < 5 { reinstallIfNeeded() }
+            return
+        }
+        untrustedChecks += 1
+        guard untrustedChecks >= 2 else { return }
+        if untrustedChecks == 2 { Self.log.error("Accessibility is off, removing the event tap") }
+        dropTap()
+        // Every time: an arm the tap queued before it went can still open a picker no key could close.
+        clearArmed()
+        onCancel?()
     }
 
     /// Main thread, every second. A reload leaves no tap for a moment, so only three checks in a row count.
@@ -292,6 +319,8 @@ final class HotkeyManager {
     }
 
     private func installTap() {
+        // A reload can land after Accessibility was turned off. No tap means keys pass through.
+        guard AXIsProcessTrusted() else { return }
         let mask = (1 << CGEventType.keyDown.rawValue) | (1 << CGEventType.flagsChanged.rawValue)
         let info = Unmanaged.passUnretained(self).toOpaque()
         let cb: CGEventTapCallBack = { _, type, event, userInfo in
