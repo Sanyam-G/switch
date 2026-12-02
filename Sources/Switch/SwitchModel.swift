@@ -17,8 +17,8 @@ final class SwitchModel: ObservableObject {
     /// Effective sticky for this invocation: global pref or a dedicated sticky binding (#131).
     @Published var stickySession = false
     private var currentSpaceOnly = false
-    /// Picker display in CGWindow coordinates, captured at arm. Nil when the display filter is off.
-    private var armDisplayFrame: CGRect?
+    /// Picker display captured at arm, in CGWindow coordinates. Nil when the display filter is off.
+    private var armDisplay: (id: NSNumber?, frame: CGRect)?
     private var armFrontWindowID: CGWindowID?
     private var armReverse = false
     /// Each listed window's position in the snapshot's z-order, for ranking unstamped windows by recency.
@@ -124,8 +124,8 @@ final class SwitchModel: ObservableObject {
         self.mode = style.mode
         stickySession = style.sticky
         currentSpaceOnly = style.currentSpaceOnly
-        armDisplayFrame = (style.currentDisplayOnly || SwitchPreferences.shared.currentDisplayOnly)
-            ? SwitcherWindow.pickerScreen().map(Self.cgFrame) : nil
+        armDisplay = (style.currentDisplayOnly || SwitchPreferences.shared.currentDisplayOnly)
+            ? SwitcherWindow.pickerScreen().map(Self.captured) : nil
         armReverse = style.reverse
         quitPIDs.removeAll()
         filterText = ""
@@ -255,7 +255,7 @@ final class SwitchModel: ObservableObject {
         if !SwitchPreferences.shared.showCrossSpace || currentSpaceOnly {
             cross = cross.filter { !$0.isCrossSpace }
         }
-        if let display = armDisplayFrame {
+        if let display = armDisplay?.frame {
             drop { !$0.bounds.intersects(display) }
         }
         let activeFront = WindowMRU.mostRecent(in: active) ?? active.first
@@ -536,6 +536,16 @@ final class SwitchModel: ObservableObject {
         return CGRect(x: f.minX, y: primaryMaxY - f.maxY, width: f.width, height: f.height)
     }
 
+    private static func captured(_ screen: NSScreen) -> (id: NSNumber?, frame: CGRect) { (screen.displayID, cgFrame(screen)) }
+
+    /// The display the list is limited to. Unplugged since arm, the panel and the next refresh move to a fresh pick together.
+    func panelScreen() -> NSScreen? {
+        guard let armed = armDisplay else { return SwitcherWindow.pickerScreen() }
+        let screen = NSScreen.screens.first { $0.displayID == armed.id } ?? SwitcherWindow.pickerScreen()
+        armDisplay = screen.map(Self.captured)
+        return screen
+    }
+
     func commit(stickyQuickTap: Bool = false) {
         let list = filteredWindows
         // Sticky preselects the current window, so a quick tap flips to the previous one instead (#96).
@@ -590,4 +600,8 @@ final class SwitchModel: ObservableObject {
             thumbnails.merge(collected) { _, new in new }
         }
     }
+}
+
+private extension NSScreen {
+    var displayID: NSNumber? { deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber }
 }

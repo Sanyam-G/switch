@@ -78,7 +78,7 @@ final class SwitcherWindow: NSPanel {
         // Re-asserted every present so the panel migrates across Spaces.
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         animationBehavior = SwitchPreferences.shared.disableAnimations ? .none : .default
-        layout(on: Self.pickerScreen())
+        layout(on: model.panelScreen())
         orderFrontRegardless()
     }
 
