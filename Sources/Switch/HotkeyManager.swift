@@ -87,6 +87,8 @@ final class HotkeyManager {
     private var tapPingPending = false
     private var tapMissingChecks = 0
     private var untrustedChecks = 0
+    private var tapRetries = 0
+    private var sessionActive = true
 
     private static let kcEscape = CGKeyCode(kVK_Escape)
     private static let kcReturn = CGKeyCode(kVK_Return)
@@ -182,13 +184,21 @@ final class HotkeyManager {
     /// Main thread, every second. macOS can freeze the keyboard while an app holds a live tap it no longer
     /// has Accessibility for, with no event to say so (#211). Two readings in a row, so one bad answer keeps the tap.
     func syncTap(trusted: Bool) {
+        // macOS turns taps off in a background user session; rebuilding one there can't help.
+        guard sessionActive else { return }
         guard !trusted else {
             if untrustedChecks >= 2 { Self.log.notice("Accessibility is back") }
             untrustedChecks = 0
-            // Not waiting on the 30 s health check, unless macOS keeps refusing: no tap attempt every second forever.
-            if tapMissingChecks < 5 { reinstallIfNeeded() }
+            // Sooner than the 30 s health check, but after five tries that didn't help leave it to that.
+            if tapIsLive {
+                tapRetries = 0
+            } else if tapRetries < 5 {
+                tapRetries += 1
+                reload()
+            }
             return
         }
+        tapRetries = 0
         untrustedChecks += 1
         guard untrustedChecks >= 2 else { return }
         if untrustedChecks == 2 { Self.log.error("Accessibility is off, removing the event tap") }
@@ -196,6 +206,14 @@ final class HotkeyManager {
         // Every time: an arm the tap queued before it went can still open a picker no key could close.
         clearArmed()
         onCancel?()
+    }
+
+    /// Main thread.
+    func setSessionActive(_ active: Bool) {
+        sessionActive = active
+        untrustedChecks = 0
+        tapRetries = 0
+        if active { reinstallIfNeeded() }
     }
 
     /// Main thread, every second. A reload leaves no tap for a moment, so only three checks in a row count.
@@ -231,6 +249,12 @@ final class HotkeyManager {
         for name in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification] {
             NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 self?.reinstallIfNeeded()
+            }
+        }
+        for (name, active) in [(NSWorkspace.sessionDidResignActiveNotification, false),
+                               (NSWorkspace.sessionDidBecomeActiveNotification, true)] {
+            NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                self?.setSessionActive(active)
             }
         }
     }
@@ -310,12 +334,15 @@ final class HotkeyManager {
         reinstallIfNeeded()
     }
 
-    private func reinstallIfNeeded() {
+    private var tapIsLive: Bool {
         stateLock.lock()
         let tap = self.tap
         stateLock.unlock()
-        if let tap, CGEvent.tapIsEnabled(tap: tap) { return }
-        reload()
+        return tap.map { CGEvent.tapIsEnabled(tap: $0) } ?? false
+    }
+
+    private func reinstallIfNeeded() {
+        if !tapIsLive { reload() }
     }
 
     private func installTap() {
@@ -660,8 +687,10 @@ final class HotkeyManager {
 
     func reload() {
         performOnTapThread { [weak self] in
-            self?.uninstallTap()
-            self?.installTap()
+            // Several can queue while the thread is stuck; the first that works is enough.
+            guard let self, !self.tapIsLive else { return }
+            self.uninstallTap()
+            self.installTap()
         }
     }
 
