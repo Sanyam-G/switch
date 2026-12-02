@@ -132,7 +132,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
 
-        // Watchdog: armed with no panel visible means the tap is consuming keystrokes
+        // Watchdog: armed with no panel on screen means the tap is consuming keystrokes
         // for a picker that doesn't exist (the "keyboard stops working until Switch
         // quits" report). Clear it. model.arm sets visible before scheduling the present.
         armedWatchdog = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
@@ -144,6 +144,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 hotkey.logLongArm(onScreen: self.window?.isVisible == true)
                 if !model.visible {
                     hotkey.clearShownArm()
+                } else if self.pendingPresent == nil && self.window?.isVisible == false {
+                    // Hiding Switch takes the panel off screen but leaves model.visible set (#211).
+                    HotkeyManager.log.error("picker open but not on screen, closing it")
+                    cancelAndDismiss()
                 } else {
                     hotkey.recoverIfReleaseWasMissed()
                 }
