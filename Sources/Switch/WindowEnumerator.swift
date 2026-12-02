@@ -57,6 +57,12 @@ enum WindowEnumerator {
         "com.valvesoftware.steam.helper": "com.valvesoftware.steam"
     ]
 
+    static func helperPIDs(hostedBy bundleID: String?) -> [pid_t] {
+        hostedHelpers.filter { $0.value == bundleID }
+            .flatMap { NSRunningApplication.runningApplications(withBundleIdentifier: $0.key) }
+            .map(\.processIdentifier)
+    }
+
     private static func isHelperProcess(_ name: String) -> Bool {
         helperSuffixes.contains { name.hasSuffix($0) }
     }

@@ -48,6 +48,14 @@ final class SwitchModel: ObservableObject {
         for (from, count, to) in [(0, 5, 4), (1, 5, 4), (3, 5, 4), (4, 5, 4), (3, 8, 7), (5, 8, 5), (1, 4, 1), (0, 1, 0)] {
             assert(Self.gridDown(from: from, cols: 4, count: count) == to, "Down from \(from) of \(count) should be \(to)")
         }
+        // Primary, a display to its right, one below.
+        let frames = [CGRect(x: 0, y: 0, width: 100, height: 100), CGRect(x: 100, y: 20, width: 80, height: 80),
+                      CGRect(x: 0, y: -60, width: 100, height: 60)]
+        for (rect, screen) in [(CGRect(x: 10, y: 10, width: 50, height: 50), 0), (CGRect(x: 80, y: 10, width: 60, height: 30), 1),
+                               (CGRect(x: 100, y: 0, width: 80, height: 80), 1), (CGRect(x: 10, y: 90, width: 50, height: 50), 2)] {
+            assert(SwitcherWindow.mostOverlap(cgRect: rect, frames: frames) == screen, "\(rect) should be on screen \(screen)")
+        }
+        assert(SwitcherWindow.mostOverlap(cgRect: CGRect(x: 900, y: 900, width: 5, height: 5), frames: frames) == nil)
     }
     #endif
 
