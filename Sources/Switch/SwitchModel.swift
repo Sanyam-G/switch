@@ -44,6 +44,10 @@ final class SwitchModel: ObservableObject {
         for (q, t) in [("memo", "メモ"), ("weixin", "微信"), ("cafe", "Café"), ("sa", "Safari")] {
             assert(Self.fuzzyScore(pattern: Self.norm(q), target: Self.norm(t)) != nil, "\(q) should match \(t)")
         }
+        // Window 1-4 over window 5, two full rows, one row.
+        for (from, count, to) in [(0, 5, 4), (1, 5, 4), (3, 5, 4), (4, 5, 4), (3, 8, 7), (5, 8, 5), (1, 4, 1), (0, 1, 0)] {
+            assert(Self.gridDown(from: from, cols: 4, count: count) == to, "Down from \(from) of \(count) should be \(to)")
+        }
     }
     #endif
 
@@ -439,8 +443,13 @@ final class SwitchModel: ObservableObject {
         case .right: selected = (selected + 1) % n
         // A list wraps; a grid stays in the column and stops at the edge, like Finder's icon view.
         case .up:    if cols == 1 { selected = (selected - 1 + n) % n } else if selected >= cols { selected -= cols }
-        case .down:  if cols == 1 { selected = (selected + 1) % n } else if selected + cols < n { selected += cols }
+        case .down:  selected = cols == 1 ? (selected + 1) % n : Self.gridDown(from: selected, cols: cols, count: n)
         }
+    }
+
+    /// Down from a column the shorter last row doesn't reach lands on its last window (#213).
+    nonisolated static func gridDown(from i: Int, cols: Int, count n: Int) -> Int {
+        i / cols < (n - 1) / cols ? min(i + cols, n - 1) : i
     }
 
     func pickIndex(_ index: Int) {
