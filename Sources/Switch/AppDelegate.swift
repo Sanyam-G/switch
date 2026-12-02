@@ -141,6 +141,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.statusBar?.setWarning(Self.hotkeyWarning())
                 guard let hotkey = self.hotkey, let model = self.model else { return }
                 guard hotkey.isArmed else { return }
+                hotkey.logLongArm(onScreen: self.window?.isVisible == true)
                 if !model.visible {
                     hotkey.clearShownArm()
                 } else {

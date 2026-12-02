@@ -2,6 +2,7 @@ import AppKit
 import ApplicationServices
 import Carbon.HIToolbox
 import CoreGraphics
+import os
 
 final class HotkeyManager {
     enum Mode { case allWindows, currentApp, spaces }
@@ -29,6 +30,9 @@ final class HotkeyManager {
         (.currentSpace, ArmStyle(mode: .allWindows, currentSpaceOnly: true)),
         (.currentDisplay, ArmStyle(mode: .allWindows, currentDisplayOnly: true))
     ]
+
+    /// Not NSLog: macOS 26 shows its text as <private> in `log show`, so bug reports came back blank.
+    static let log = Logger(subsystem: "com.sanyamgarg.switch", category: "hotkeys")
 
     var onArm: ((ArmStyle) -> Void)?
     /// (reverse, clamp): clamp is set for held keys so they stop at the ends (#200).
@@ -59,6 +63,7 @@ final class HotkeyManager {
     /// Bumped per arm. shownArmGen is the last one main received, so main never clears an arm it hasn't seen.
     private var armGen = 0
     private var shownArmGen = 0
+    private var keysWhileArmed = 0
     private var advanced = false
     private var lastShift = false
     /// Shift's press stepped back and nothing else followed yet, so a key now makes it a chord to undo (#199).
@@ -156,7 +161,7 @@ final class HotkeyManager {
         tapPingPending = false
         stateLock.unlock()
         if let oldTap { killTap(oldTap) }
-        NSLog("Switch: event tap thread stopped responding, restarting it")
+        Self.log.error("event tap thread stopped responding, restarting it")
         // The old thread may still hold a press the new tap never saw released.
         clearArmed()
         onCancel?()
@@ -291,7 +296,7 @@ final class HotkeyManager {
             callback: cb,
             userInfo: info
         ) else {
-            NSLog("Switch: failed to create event tap")
+            Self.log.error("failed to create event tap")
             return
         }
         let src = CFMachPortCreateRunLoopSource(nil, tap, 0)
@@ -313,6 +318,7 @@ final class HotkeyManager {
 
     private func handle(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            Self.log.error("macOS disabled the event tap by \(type == .tapDisabledByTimeout ? "timeout" : "user input", privacy: .public)")
             stateLock.lock()
             let tap = self.tap
             stateLock.unlock()
@@ -396,6 +402,9 @@ final class HotkeyManager {
             stateLock.unlock()
 
             if armedMode != nil {
+                stateLock.lock()
+                keysWhileArmed += 1
+                stateLock.unlock()
                 let key = layoutChar(from: event)
                 let (homeRow, vimNavigation, typeToFilter) = SwitchPreferences.storedInputModes()
                 // ⌃⌘Q (Lock Screen) isn't ⌘Q: no primary modifiers beyond ⌘ and the binding's own.
@@ -533,6 +542,7 @@ final class HotkeyManager {
             armedBinding = binding
             armedSticky = effective.sticky
             armedAt = Date()
+            keysWhileArmed = 0
             advanced = false
         } else {
             advanced = true
@@ -578,6 +588,19 @@ final class HotkeyManager {
         stateLock.lock()
         if armGen == shownArmGen { clearArmedLocked() }
         stateLock.unlock()
+    }
+
+    /// Main thread, every second while armed. Says why a long arm hasn't ended; counts keys, never which (#211).
+    func logLongArm(onScreen: Bool) {
+        stateLock.lock()
+        let age = armedAt.map { Int(Date().timeIntervalSince($0)) } ?? 0
+        let sticky = armedSticky, keys = keysWhileArmed
+        let need = armedBinding?.cgFlags.rawValue ?? 0
+        stateLock.unlock()
+        guard age >= 5, age % 5 == 0 else { return }
+        let session = CGEventSource.flagsState(.combinedSessionState).rawValue
+        let hardware = CGEventSource.flagsState(.hidSystemState).rawValue
+        Self.log.notice("armed \(age)s, sticky \(sticky), panel on screen \(onScreen), keys taken \(keys), needs \(need, format: .hex), session \(session, format: .hex), hardware \(hardware, format: .hex)")
     }
 
     func setSuspended(_ value: Bool) {
