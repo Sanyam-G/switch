@@ -198,9 +198,9 @@ final class HotkeyManager {
             }
             return
         }
-        tapRetries = 0
         untrustedChecks += 1
         guard untrustedChecks >= 2 else { return }
+        tapRetries = 0
         if untrustedChecks == 2 { Self.log.error("Accessibility is off, removing the event tap") }
         dropTap()
         // Every time: an arm the tap queued before it went can still open a picker no key could close.
@@ -341,8 +341,9 @@ final class HotkeyManager {
         return tap.map { CGEvent.tapIsEnabled(tap: $0) } ?? false
     }
 
+    /// Does nothing in a background user session; setSessionActive reinstalls on the way back.
     private func reinstallIfNeeded() {
-        if !tapIsLive { reload() }
+        if sessionActive && !tapIsLive { reload() }
     }
 
     private func installTap() {
