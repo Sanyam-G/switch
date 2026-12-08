@@ -1,10 +1,8 @@
 import AppKit
 import SwiftUI
 
-private enum SettingsTab: String, CaseIterable, Identifiable {
+private enum SettingsTab: String, SettingChoice {
     case general, picker, permissions, appearance, about
-    var id: String { rawValue }
-    var label: String { rawValue.capitalized }
 }
 
 struct SettingsRowBackground: View {
@@ -262,14 +260,8 @@ struct SettingsView: View {
                 Divider().opacity(0.4)
                 row(title: "Show picker on",
                     detail: "Mouse: the screen under the cursor. Active: the screen with the focused window. Primary: your main display.") {
-                    Picker("Show picker on", selection: $prefs.pickerDisplay) {
-                        ForEach(SwitchPreferences.PickerDisplay.allCases) { d in
-                            Text(d.label).tag(d)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .frame(width: 190)
+                    segmented("Show picker on", $prefs.pickerDisplay)
+                        .frame(width: 190)
                 }
             }
         }
@@ -585,13 +577,7 @@ struct SettingsView: View {
 
                 section("Theme") {
                     VStack(alignment: .leading, spacing: 12) {
-                        Picker("Theme", selection: $prefs.appearance) {
-                            ForEach(SwitchPreferences.Appearance.allCases) { a in
-                                Text(a.label).tag(a)
-                            }
-                        }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
+                        segmented("Theme", $prefs.appearance)
                         Text("Light or dark for the picker and this window, or follow the system.")
                             .font(.system(size: 11))
                             .foregroundStyle(.secondary)
@@ -602,13 +588,7 @@ struct SettingsView: View {
 
                 section("Background") {
                     VStack(alignment: .leading, spacing: 12) {
-                        Picker("Background", selection: $prefs.backgroundBlur) {
-                            ForEach(SwitchPreferences.BackgroundBlur.allCases) { b in
-                                Text(b.label).tag(b)
-                            }
-                        }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
+                        segmented("Background", $prefs.backgroundBlur)
                         blurPreview
                         Text("How much the desktop blurs through the picker background.")
                             .font(.system(size: 11))
@@ -737,6 +717,14 @@ struct SettingsView: View {
             get: { Double(value.wrappedValue) },
             set: { value.wrappedValue = Int($0.rounded()) }
         ), in: range, step: 1)
+    }
+
+    private func segmented<Choice: SettingChoice>(_ title: String, _ selection: Binding<Choice>) -> some View {
+        Picker(title, selection: selection) {
+            ForEach(Choice.allCases) { Text($0.label).tag($0) }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
     }
 
     private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {

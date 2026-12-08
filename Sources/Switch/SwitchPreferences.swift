@@ -8,6 +8,17 @@ extension UserDefaults {
     }
 }
 
+/// A setting with a few named options, stored by raw value.
+protocol SettingChoice: RawRepresentable, CaseIterable, Identifiable, Hashable
+    where RawValue == String, AllCases: RandomAccessCollection {
+    var label: String { get }
+}
+
+extension SettingChoice {
+    var id: String { rawValue }
+    var label: String { rawValue.capitalized }
+}
+
 /// A setting's defaults key and default value, readable from any thread.
 struct Pref<Value: Sendable>: Sendable {
     let key: String
@@ -117,10 +128,9 @@ final class SwitchPreferences: ObservableObject {
         return (homeRow, vim, !(vim || homeRow) && PrefKeys.typeToFilter.stored)
     }
 
-    enum AccentChoice: String, CaseIterable, Identifiable {
+    enum AccentChoice: String, SettingChoice {
         case system, rose, blue, mint, peach, lavender, monochrome
         case crimson, orange, amber, green, cyan, cobalt, violet, magenta
-        var id: String { rawValue }
         static let soft: [AccentChoice] = [.system, .rose, .blue, .mint, .peach, .lavender, .monochrome]
         static let vivid: [AccentChoice] = [.crimson, .orange, .amber, .green, .cyan, .cobalt, .violet, .magenta]
         var label: String { self == .monochrome ? "Mono" : rawValue.capitalized }
@@ -149,10 +159,8 @@ final class SwitchPreferences: ObservableObject {
         }
     }
 
-    enum Appearance: String, CaseIterable, Identifiable {
+    enum Appearance: String, SettingChoice {
         case system, light, dark
-        var id: String { rawValue }
-        var label: String { rawValue.capitalized }
         var nsAppearance: NSAppearance? {
             switch self {
             case .system: return nil
@@ -162,16 +170,12 @@ final class SwitchPreferences: ObservableObject {
         }
     }
 
-    enum PickerDisplay: String, CaseIterable, Identifiable {
+    enum PickerDisplay: String, SettingChoice {
         case mouse, active, primary
-        var id: String { rawValue }
-        var label: String { rawValue.capitalized }
     }
 
-    enum BackgroundBlur: String, CaseIterable, Identifiable {
+    enum BackgroundBlur: String, SettingChoice {
         case light, medium, heavy
-        var id: String { rawValue }
-        var label: String { rawValue.capitalized }
         var material: Material {
             switch self {
             case .light: return .ultraThinMaterial
