@@ -77,6 +77,11 @@ enum WindowEnumerator {
             .map(\.processIdentifier)
     }
 
+    /// The smallest window the picker lists. SwitchModel's arm-time front-window check uses the same rule.
+    static func meetsListSize(_ size: CGSize, titled: Bool) -> Bool {
+        titled ? size.width >= 100 && size.height >= 80 : size.width >= 400 && size.height >= 300
+    }
+
     private static func isHelperProcess(_ name: String) -> Bool {
         helperSuffixes.contains { name.hasSuffix($0) }
     }
@@ -524,10 +529,9 @@ enum WindowEnumerator {
             let title = d[kCGWindowName as String] as? String ?? ""
             let bounds = (d[kCGWindowBounds as String] as? NSDictionary).flatMap { CGRect(dictionaryRepresentation: $0) } ?? .zero
             // Stage Manager reports tiny bounds for real off-stage windows, so titled or AX-seen ones skip the size check (#99).
-            if (bounds.width < 100 || bounds.height < 80)
+            if !meetsListSize(bounds.size, titled: true)
                 && !(sweep.stageManager && (!title.isEmpty || AXWindowCache.element(for: id) != nil)) { continue }
-            if title.isEmpty && sweep.titlesReliable
-                && (bounds.width < 400 || bounds.height < 300) { continue }
+            if title.isEmpty && sweep.titlesReliable && !meetsListSize(bounds.size, titled: false) { continue }
             if alpha <= 0 && app?.isHidden != true { continue }
             guard seenIDs.insert(id).inserted else { continue }
             out.append(WindowInfo(
