@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build, sign, notarize, staple, and package Switch for distribution.
 # Usage: scripts/release.sh <version> [build]
-#   <version>  CFBundleShortVersionString, e.g. 0.1.5
+#   <version>  CFBundleShortVersionString, e.g. 1.0.1
 #   [build]    CFBundleVersion. Defaults to current value in Info.plist + 1.
 
 set -euo pipefail
@@ -12,7 +12,7 @@ cd "$PROJECT_DIR"
 VERSION="${1:-}"
 BUILD_NUMBER="${2:-}"
 if [[ -z "$VERSION" ]]; then
-    echo "usage: $0 <version> [build]  (e.g. 0.1.5 4)"
+    echo "usage: $0 <version> [build]  (e.g. 1.0.1 40)"
     exit 1
 fi
 
@@ -142,7 +142,7 @@ EOF
 )
     echo "$APPCAST_ITEM"
 else
-    echo "    (sign_update not found, skipping appcast snippet — add Sparkle SPM dep first)"
+    echo "    (sign_update not found in DerivedData; appcast item not generated)"
 fi
 
 echo ""
@@ -152,6 +152,7 @@ rm -rf "$DMG_STAGE" "$EXPORT_DIR" "$ARCHIVE_PATH" "$APP_ZIP"
 echo ""
 echo "==> Done"
 ls -lh "$DMG_PATH"
+echo "Homebrew cask (Sanyam-G/homebrew-switch Casks/switch.rb): version \"$VERSION\", sha256 \"$(shasum -a 256 "$DMG_PATH" | cut -d' ' -f1)\""
 echo ""
 echo "Upload to GitHub Releases:"
 echo "  $DMG_PATH"
