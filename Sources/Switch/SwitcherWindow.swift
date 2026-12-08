@@ -63,7 +63,8 @@ final class SwitcherWindow: NSPanel {
             showHeader: model.showsHeader,
             screen: screen
         )
-        model.panelSize = fitted
+        // Every publish re-runs the whole SwitchView body, so an unchanged size isn't published.
+        if model.panelSize != fitted { model.panelSize = fitted }
         setContentSize(fitted)
         if let screen {
             let visible = screen.visibleFrame
@@ -74,11 +75,21 @@ final class SwitcherWindow: NSPanel {
         }
     }
 
+    /// Run at arm: sizing the panel and laying out its SwiftUI content happen during the activation delay,
+    /// so present() usually finds nothing left to do but order it front.
+    func prepare() {
+        let interval = Perf.begin("Prepare")
+        layout(on: model.panelScreen())
+        contentView?.layoutSubtreeIfNeeded()
+        Perf.end("Prepare", interval)
+    }
+
     func present() {
         let interval = Perf.begin("Present")
         // Re-asserted every present so the panel migrates across Spaces.
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         animationBehavior = SwitchPreferences.shared.disableAnimations ? .none : .default
+        // Again, for a list, setting or screen that changed since prepare().
         layout(on: model.panelScreen())
         orderFrontRegardless()
         Perf.end("Present", interval)
