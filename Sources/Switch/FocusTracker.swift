@@ -14,15 +14,11 @@ import ApplicationServices
 /// WindowMRU takes its own lock.
 final class FocusTracker {
     private var observersByPID: [pid_t: AXObserver] = [:]
-    private var launchToken: NSObjectProtocol?
-    private var terminateToken: NSObjectProtocol?
-    private var activateToken: NSObjectProtocol?
     private var thread: Thread?
     private let lock = NSLock()
     private var runLoop: CFRunLoop?
     /// Work handed over before the thread's run loop existed, run in order once it does.
     private var pending: [() -> Void] = []
-    private var eventTokens: [NSObjectProtocol] = []
     /// Main thread, after a window opens, an app launches, quits, hides or unhides, or the Space changes.
     /// Set before start().
     var onWindowEvent: (() -> Void)?
@@ -34,7 +30,7 @@ final class FocusTracker {
             for (pid, policy) in apps { self?.attach(pid, policy: policy) }
         }
         let nc = NSWorkspace.shared.notificationCenter
-        launchToken = nc.addObserver(
+        nc.addObserver(
             forName: NSWorkspace.didLaunchApplicationNotification,
             object: nil, queue: .main
         ) { [weak self] note in
@@ -43,7 +39,7 @@ final class FocusTracker {
             self?.perform { self?.attach(pid, policy: policy) }
             self?.onWindowEvent?()
         }
-        terminateToken = nc.addObserver(
+        nc.addObserver(
             forName: NSWorkspace.didTerminateApplicationNotification,
             object: nil, queue: .main
         ) { [weak self] note in
@@ -52,7 +48,7 @@ final class FocusTracker {
             self?.perform { self?.detach(pid) }
             self?.onWindowEvent?()
         }
-        activateToken = nc.addObserver(
+        nc.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification,
             object: nil, queue: .main
         ) { [weak self] note in
@@ -68,9 +64,9 @@ final class FocusTracker {
         }
         for name in [NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.didHideApplicationNotification,
                      NSWorkspace.didUnhideApplicationNotification] {
-            eventTokens.append(nc.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+            nc.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 self?.onWindowEvent?()
-            })
+            }
         }
     }
 
