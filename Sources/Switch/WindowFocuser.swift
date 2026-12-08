@@ -47,15 +47,14 @@ enum WindowFocuser {
 
         let appAX = AXUIElementCreateApplication(window.pid)
         var raised = false
-        // The sweep cached this window's own element. If it still answers with this id and raises,
-        // the app's window list and the id lookups over it aren't needed. Otherwise the full path runs.
+        // The sweep cached this window's own element. While it still answers with this id it is the element the
+        // window list would match, so it gets the one raise the full path would make; a busy app isn't asked twice.
         if let cached = AXHelpers.cachedElement(for: window) {
             let raiseInterval = Perf.begin("Raise")
             raised = raise(cached, in: appAX)
             if let raiseInterval { Perf.signposter.endInterval("Raise", raiseInterval, "cached, raised \(raised)") }
-            if raised { recheck(cached, in: appAX, for: window) }
-        }
-        if !raised {
+            recheck(cached, in: appAX, for: window)
+        } else {
             let listInterval = Perf.begin("AX window list")
             let axWindows = AXHelpers.windowList(of: appAX)
             if let listInterval { Perf.signposter.endInterval("AX window list", listInterval, "\(axWindows.count) windows") }
