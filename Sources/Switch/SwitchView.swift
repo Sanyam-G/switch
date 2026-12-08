@@ -287,10 +287,10 @@ struct SwitchView: View {
                 model.close(window)
             }
             stoplight(color: Color(red: 1.0, green: 0.74, blue: 0.20), symbol: "minus", label: "Minimize") {
-                AXHelpers.press(kAXMinimizeButtonAttribute, of: window)
+                if !AXHelpers.press(kAXMinimizeButtonAttribute, of: window) { NSSound.beep() }
             }
             stoplight(color: Color(red: 0.30, green: 0.78, blue: 0.34), symbol: "plus", label: "Zoom") {
-                AXHelpers.press(kAXZoomButtonAttribute, of: window)
+                if !AXHelpers.press(kAXZoomButtonAttribute, of: window) { NSSound.beep() }
             }
             if prefs.showQuitButton {
                 stoplight(color: Color(red: 0.66, green: 0.43, blue: 0.94), symbol: "power", label: "Quit \(window.appName)") {

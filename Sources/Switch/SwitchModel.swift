@@ -358,9 +358,10 @@ final class SwitchModel: ObservableObject {
     func closeSelected() { selectedWindow.map(close) }
 
     // Only this window, never a sibling. If no AX element resolves (cross-Space
-    // Chromium, a windowless row), do nothing and keep the row.
+    // Chromium, a windowless row), beep and keep the row.
     func close(_ target: WindowInfo) {
-        guard mode != .spaces, AXHelpers.press(kAXCloseButtonAttribute, of: target) else { return }
+        guard mode != .spaces else { return }
+        guard AXHelpers.press(kAXCloseButtonAttribute, of: target) else { NSSound.beep(); return }
         removeFromPicker { $0.id == target.id }
     }
 
