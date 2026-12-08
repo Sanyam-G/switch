@@ -176,6 +176,13 @@ final class SwitchPreferences: ObservableObject {
 
     enum BackgroundBlur: String, SettingChoice {
         case light, medium, heavy
+        var label: String {
+            switch self {
+            case .light: return "Thin"
+            case .medium: return "Regular"
+            case .heavy: return "Thick"
+            }
+        }
         var material: Material {
             switch self {
             case .light: return .ultraThinMaterial

@@ -84,13 +84,13 @@ struct SettingsView: View {
                         hotkeyRow("Current app", rows: [("Primary", .currentApp), ("Alternate", .currentAppAlternate)])
                         hotkeyRow("Spaces", rows: [("Primary", .spaces), ("Alternate", .spacesAlternate)],
                                   detail: "Cycle Spaces. Conflicts with browser tab switching if set to ⌃Tab.")
-                        hotkeyRow("Sticky picker", rows: [("All windows", .allWindowsSticky), ("Current app", .currentAppSticky)],
+                        hotkeyRow("Open sticky", rows: [("All windows", .allWindowsSticky), ("Current app", .currentAppSticky)],
                                   detail: "Opens the picker in sticky mode, leaving your main hotkeys quick.")
-                        hotkeyRow("Current Space", rows: [("Primary", .currentSpace)],
+                        hotkeyRow("Current Space", rows: [("Shortcut", .currentSpace)],
                                   detail: "All windows on the current Space only, whatever the cross-Space setting.")
-                        hotkeyRow("Current display", rows: [("Primary", .currentDisplay)],
+                        hotkeyRow("Current display", rows: [("Shortcut", .currentDisplay)],
                                   detail: "All windows on the picker's display only, whatever the display setting.")
-                        hotkeyRow("Sticky toggle", rows: [("Primary", .stickyToggle)],
+                        hotkeyRow("Toggle sticky", rows: [("Shortcut", .stickyToggle)],
                                   detail: "Turns sticky mode on or off for the main hotkeys.")
                         if let msg = model.rejectMessage {
                             Text(msg)
@@ -197,7 +197,7 @@ struct SettingsView: View {
                 toggleRow("Type to filter",
                           prefs.vimNavigation || prefs.homeRowSelection
                             ? "Turn this on to filter windows by typing. Turns off Vim navigation and home row keys."
-                            : "Filter windows by typing while the picker is open. When disabled, ⌘W/⌘Q/⌘H work directly.",
+                            : "Filter windows by typing while the picker is open. When off, ⌘W, ⌘Q and ⌘H work without ⇧.",
                           $prefs.typeToFilter)
                 Divider().opacity(0.4)
                 toggleRow("Vim navigation",
@@ -553,7 +553,7 @@ struct SettingsView: View {
                         Text(prefs.accent.label)
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(.secondary)
-                        caption("Accent shows up in the selection highlight and across this Settings window.")
+                        caption("Colors the picker's selection and the controls in Settings.")
                     }
                     .settingsCard()
                 }
@@ -570,12 +570,12 @@ struct SettingsView: View {
                     VStack(alignment: .leading, spacing: 12) {
                         segmented("Background", $prefs.backgroundBlur)
                         blurPreview
-                        caption("How much the desktop blurs through the picker background.")
+                        caption("How much of the desktop shows through the picker.")
                     }
                     .settingsCard()
                 }
 
-                section("Picker") {
+                section("In the picker") {
                     VStack(spacing: 0) {
                         toggleRow("Reduce motion",
                                   "Turn off picker fade, selection movement, and other switcher animations.",
@@ -590,7 +590,7 @@ struct SettingsView: View {
                                   $prefs.showThumbnails)
                         Divider().opacity(0.4)
                         toggleRow("Show stoplights on thumbnails",
-                                  "Red/yellow/green buttons to close, minimize, or zoom each window. ⌘W closes the selected window either way.",
+                                  "Red, yellow and green buttons to close, minimize or zoom each window.",
                                   $prefs.showStoplights)
                             .inert(prefs.disableMouse)
                         Divider().opacity(0.4)
@@ -634,7 +634,7 @@ struct SettingsView: View {
                             .inert(!prefs.showThumbnails)
                         Divider().opacity(0.4)
                         toggleRow("Show stoplights",
-                                  "Close/minimize/zoom buttons inside each row.",
+                                  "Close, minimize and zoom buttons on each row.",
                                   $prefs.verticalShowStoplights)
                             .inert(!prefs.verticalList || !prefs.showStoplights || prefs.disableMouse)
                     }
@@ -793,19 +793,20 @@ struct SettingsView: View {
     }
 
     private func hotkeyBindingRow(row: String, label: String, slot: HotkeyConfig.Slot) -> some View {
-        HStack(spacing: 8) {
+        let single = label == "Shortcut"
+        return HStack(spacing: 8) {
             caption(label)
                 .frame(width: 76, alignment: .leading)
             KeyRecorderField(
                 binding: model.bindings[slot],
                 onCapture: { model.apply($0, to: slot) },
                 accent: prefs.accent.color,
-                accessibilityName: "\(row) \(label) shortcut"
+                accessibilityName: single ? "\(row) shortcut" : "\(row) \(label) shortcut"
             )
             .frame(width: 150, height: 28)
             if model.bindings[slot] != nil {
                 removeButton { model.apply(nil, to: slot) }
-                    .help("Clear \(label.lowercased()) shortcut")
+                    .help(single ? "Clear shortcut" : "Clear \(label.lowercased()) shortcut")
             }
         }
         .frame(height: 28)

@@ -75,7 +75,7 @@ Menu bar apps are left out. Settings → Picker → Always include apps lists th
 
 ## Sticky mode
 
-Settings → Picker → Sticky picker. Release ⌘ to keep the picker open. ↵ to switch, Esc to cancel. Settings → General → Hotkeys → Sticky toggle binds a separate hotkey that flips sticky on or off at runtime. Settings → General → Hotkeys → Sticky picker binds hotkeys that always open it sticky.
+Settings → Picker → Sticky picker. Release ⌘ to keep the picker open. ↵ to switch, Esc to cancel. Settings → General → Hotkeys → Toggle sticky binds a separate hotkey that flips sticky on or off at runtime. Settings → General → Hotkeys → Open sticky binds hotkeys that always open it sticky.
 
 ## Click only
 
