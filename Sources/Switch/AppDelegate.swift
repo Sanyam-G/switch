@@ -5,10 +5,6 @@ import IOKit
 import SwiftUI
 import Sparkle
 
-extension Notification.Name {
-    static let switchCheckForUpdates = Notification.Name("switch.checkForUpdates")
-}
-
 final class AppDelegate: NSObject, NSApplicationDelegate {
     // Under the SwiftUI lifecycle NSApp.delegate is SwiftUI's own wrapper, so casting it to AppDelegate finds nothing (#127).
     private(set) static weak var shared: AppDelegate?
@@ -115,10 +111,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         self.focusTracker = focusTracker
 
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(handleCheckForUpdates),
-            name: .switchCheckForUpdates, object: nil
-        )
         _ = updaterController
 
         // Hotkeys need only Accessibility; a missing or reset Screen Recording grant just loses thumbnails (#198).
@@ -262,10 +254,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         WindowStore.shared.refresh()
         MainActor.assumeIsolated { model?.startPrewarm() }
         focusTracker?.start()
-    }
-
-    @objc private func handleCheckForUpdates() {
-        updaterController.checkForUpdates(nil)
     }
 
     private func showOnboarding() {

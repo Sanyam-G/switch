@@ -37,7 +37,7 @@ struct AboutView: View {
             }
 
             Button {
-                NotificationCenter.default.post(name: .switchCheckForUpdates, object: nil)
+                AppDelegate.shared?.sparkleUpdater?.checkForUpdates()
             } label: {
                 Text("Check for updates…")
                     .font(.system(size: 11, weight: .medium))

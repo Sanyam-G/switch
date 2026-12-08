@@ -84,7 +84,7 @@ final class StatusBarController {
     @objc private func openAbout() { UtilityWindow.about.show() }
 
     @objc private func checkForUpdates() {
-        NotificationCenter.default.post(name: .switchCheckForUpdates, object: nil)
+        AppDelegate.shared?.sparkleUpdater?.checkForUpdates()
     }
 
     @objc private func openAccessibility() { NSWorkspace.shared.open(OnboardingModel.accessibilitySettingsURL) }
