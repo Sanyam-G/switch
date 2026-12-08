@@ -26,7 +26,24 @@ struct WindowInfo: Identifiable, Hashable {
 
 enum WindowEnumerator {
     typealias SpaceMetadata = (labels: [Int: (label: String, isFullscreen: Bool)], order: [Int], currentSpaces: Set<Int>)
-    private typealias AXState = (axBacked: Set<CGWindowID>, minimized: Set<CGWindowID>, titles: [CGWindowID: String], overlays: Set<CGWindowID>)
+    private struct AXState {
+        var axBacked: Set<CGWindowID> = []
+        var minimized: Set<CGWindowID> = []
+        var titles: [CGWindowID: String] = [:]
+        var overlays: Set<CGWindowID> = []
+        /// Windows whose subrole this sweep read, and those of them that are AXUnknown.
+        var subroleRead: Set<CGWindowID> = []
+        var unknownSubrole: Set<CGWindowID> = []
+
+        mutating func merge(_ other: AXState) {
+            axBacked.formUnion(other.axBacked)
+            minimized.formUnion(other.minimized)
+            titles.merge(other.titles) { _, new in new }
+            overlays.formUnion(other.overlays)
+            subroleRead.formUnion(other.subroleRead)
+            unknownSubrole.formUnion(other.unknownSubrole)
+        }
+    }
 
     private static let skipApps: Set<String> = [
         "Window Server", "Dock", "SystemUIServer", "Control Center",
@@ -184,9 +201,11 @@ enum WindowEnumerator {
             $0.title.isEmpty && !ax.axBacked.contains($0.id) && axPIDs.contains($0.pid)
         }.map(\.id)) : []
         // Chromium's find bar is a titled borderless child window, AX subrole AXUnknown (#186).
+        // The AX pass already read the subrole of the windows it listed; ask the cache only for the rest.
         let overlays = untitled.union(ax.overlays).union(rawEverything.filter { w in
             chromiumBundles.contains(where: { w.bundleID?.hasPrefix($0) == true })
-                && AXWindowCache.element(for: w.id).flatMap { AXHelpers.attribute(kAXSubroleAttribute, of: $0) as? String } == kAXUnknownSubrole
+                && (ax.subroleRead.contains(w.id) ? ax.unknownSubrole.contains(w.id)
+                    : AXWindowCache.element(for: w.id).flatMap { AXHelpers.attribute(kAXSubroleAttribute, of: $0) as? String } == kAXUnknownSubrole)
         }.map(\.id))
         if let overlayFilter {
             Perf.signposter.endInterval("Overlay filter", overlayFilter, "\(overlays.count) dropped")
@@ -242,36 +261,64 @@ enum WindowEnumerator {
     }
 
     // AX-backed windows, minimized window IDs, and AX titles for the given processes; an orderedOut leftover appears in neither.
+    // Apps answer in parallel, so the sweep waits about as long as the slowest app instead of all of them in turn.
+    // concurrentPerform runs at most one iteration per core at a time.
     private static func axWindowState(for pids: Set<pid_t>, needingTitles needsTitle: Set<CGWindowID>) -> AXState {
-        var axBacked: Set<CGWindowID> = []
-        var minimized: Set<CGWindowID> = []
-        var titles: [CGWindowID: String] = [:]
-        var overlays: Set<CGWindowID> = []
-        for pid in pids {
-            let app = Perf.begin("AX app")
-            let list = AXHelpers.windowList(of: AXHelpers.appElement(for: pid))
-            defer {
-                if let app { Perf.signposter.endInterval("AX app", app, "pid \(pid), \(list.count) windows") }
-            }
-            for ax in list {
-                guard let id = AXHelpers.windowID(of: ax) else { continue }
-                axBacked.insert(id)
-                AXWindowCache.store(ax, for: id)
-                if needsTitle.contains(id) {
-                    let title = AXHelpers.title(of: ax)
-                    if !title.isEmpty {
-                        titles[id] = title
-                    } else if AXHelpers.attribute(kAXSubroleAttribute, of: ax) as? String == kAXSystemDialogSubrole {
-                        // An untitled companion panel AX does list, e.g. Rex's second terminal entry (#204).
-                        overlays.insert(id)
-                    }
-                }
-                if AXHelpers.attribute(kAXMinimizedAttribute, of: ax) as? Bool == true {
-                    minimized.insert(id)
-                }
+        let order = pids.sorted()
+        var partials = [AXState](repeating: AXState(), count: order.count)
+        partials.withUnsafeMutableBufferPointer { slots in
+            DispatchQueue.concurrentPerform(iterations: order.count) { i in
+                slots[i] = axWindowState(of: order[i], needingTitles: needsTitle)
             }
         }
-        return (axBacked, minimized, titles, overlays)
+        var state = AXState()
+        for partial in partials { state.merge(partial) }
+        return state
+    }
+
+    private static let batchedAttributes = [kAXMinimizedAttribute, kAXTitleAttribute, kAXSubroleAttribute] as CFArray
+
+    /// Minimized, title and subrole in one message, nil where the window has no value.
+    /// Nil as a whole when the call fails, and the caller asks one attribute at a time as before.
+    private static func batchedValues(of ax: AXUIElement) -> (minimized: Bool?, title: String?, subrole: String?)? {
+        var values: CFArray?
+        guard AXUIElementCopyMultipleAttributeValues(ax, batchedAttributes, AXCopyMultipleAttributeOptions(rawValue: 0), &values) == .success,
+              let list = values as [AnyObject]?, list.count == 3 else { return nil }
+        // An attribute the window can't answer comes back as an AXValue holding the error.
+        func value(_ i: Int) -> AnyObject? { CFGetTypeID(list[i]) == AXValueGetTypeID() ? nil : list[i] }
+        return (value(0) as? Bool, value(1) as? String, value(2) as? String)
+    }
+
+    private static func axWindowState(of pid: pid_t, needingTitles needsTitle: Set<CGWindowID>) -> AXState {
+        var state = AXState()
+        let app = Perf.begin("AX app")
+        let list = AXHelpers.windowList(of: AXHelpers.appElement(for: pid))
+        defer {
+            if let app { Perf.signposter.endInterval("AX app", app, "pid \(pid), \(list.count) windows") }
+        }
+        for ax in list {
+            guard let id = AXHelpers.windowID(of: ax) else { continue }
+            state.axBacked.insert(id)
+            AXWindowCache.store(ax, for: id)
+            let batch = batchedValues(of: ax)
+            if let batch {
+                state.subroleRead.insert(id)
+                if batch.subrole == kAXUnknownSubrole { state.unknownSubrole.insert(id) }
+            }
+            if needsTitle.contains(id) {
+                let title = batch.map { $0.title ?? "" } ?? AXHelpers.title(of: ax)
+                if !title.isEmpty {
+                    state.titles[id] = title
+                } else if (batch.map(\.subrole) ?? AXHelpers.attribute(kAXSubroleAttribute, of: ax) as? String) == kAXSystemDialogSubrole {
+                    // An untitled companion panel AX does list, e.g. Rex's second terminal entry (#204).
+                    state.overlays.insert(id)
+                }
+            }
+            if (batch.map(\.minimized) ?? AXHelpers.attribute(kAXMinimizedAttribute, of: ax) as? Bool) == true {
+                state.minimized.insert(id)
+            }
+        }
+        return state
     }
 
     // A destroyed window's element answers invalidUIElement; a suspended off-stage one doesn't.
