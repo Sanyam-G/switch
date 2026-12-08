@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 private enum SettingsTab: String, SettingChoice {
-    case general, picker, permissions, appearance, about
+    case general, picker, appearance, permissions, about
 }
 
 private struct SettingsRowBackground: View {
