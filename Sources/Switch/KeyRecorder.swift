@@ -6,6 +6,8 @@ struct KeyRecorderField: NSViewRepresentable {
     let binding: HotkeyBinding?
     /// Returns false when the binding is rejected, so the field keeps showing the saved one (#192).
     let onCapture: (HotkeyBinding) -> Bool
+    /// Called when recording can't start, which happens while Accessibility is off.
+    var onUnavailable: () -> Void = {}
     var accent: Color
     var accessibilityName: String
 
@@ -13,6 +15,7 @@ struct KeyRecorderField: NSViewRepresentable {
         let v = KeyRecorderNSView()
         v.binding = binding
         v.onCapture = onCapture
+        v.onUnavailable = onUnavailable
         v.accentNSColor = NSColor(accent)
         v.setAccessibilityLabel(accessibilityName)
         return v
@@ -23,6 +26,7 @@ struct KeyRecorderField: NSViewRepresentable {
             view.binding = binding
         }
         view.onCapture = onCapture
+        view.onUnavailable = onUnavailable
         view.accentNSColor = NSColor(accent)
     }
 }
@@ -34,6 +38,7 @@ extension Notification.Name {
 
 final class KeyRecorderNSView: NSView {
     var onCapture: ((HotkeyBinding) -> Bool)?
+    var onUnavailable: (() -> Void)?
     var accentNSColor: NSColor = .controlAccentColor { didSet { redraw() } }
     private let label = NSTextField(labelWithString: "")
     private var eventTap: CFMachPort?
@@ -122,7 +127,12 @@ final class KeyRecorderNSView: NSView {
                                           callback: { _, type, event, info in
             guard let info else { return Unmanaged.passUnretained(event) }
             return Unmanaged<KeyRecorderNSView>.fromOpaque(info).takeUnretainedValue().capture(type, event)
-        }, userInfo: info) else { recording = false; return }
+        }, userInfo: info) else {
+            recording = false
+            NSSound.beep()
+            onUnavailable?()
+            return
+        }
         let src = CFMachPortCreateRunLoopSource(nil, tap, 0)
         CFRunLoopAddSource(CFRunLoopGetCurrent(), src, .commonModes)
         CGEvent.tapEnable(tap: tap, enable: true)

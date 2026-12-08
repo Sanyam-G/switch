@@ -69,6 +69,12 @@ final class SettingsModel: ObservableObject {
         return true
     }
 
+    func recordingUnavailable() {
+        rejectMessage = AXIsProcessTrusted()
+            ? "macOS didn't let Switch record a shortcut."
+            : "Recording a shortcut needs Accessibility. Grant it in the Permissions tab."
+    }
+
     func resetHotkeys() {
         rejectMessage = nil
         HotkeyConfig.shared.resetToDefaults()

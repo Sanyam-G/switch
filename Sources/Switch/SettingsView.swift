@@ -827,6 +827,7 @@ struct SettingsView: View {
             KeyRecorderField(
                 binding: model.bindings[slot],
                 onCapture: { model.apply($0, to: slot) },
+                onUnavailable: { model.recordingUnavailable() },
                 accent: prefs.accent.color,
                 accessibilityName: spoken
             )
