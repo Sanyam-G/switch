@@ -12,7 +12,7 @@ import CoreGraphics
 
 let canvas = CGSize(width: 1024, height: 1024)
 
-// Palette (matches Sources/Switch/Design.swift)
+// Palette. Rose matches the Rose accent in SwitchPreferences.AccentChoice.
 let bg       = NSColor(red: 0.102, green: 0.067, blue: 0.082, alpha: 1.0) // #1A1115
 let cream    = NSColor(red: 0.937, green: 0.890, blue: 0.808, alpha: 1.0) // #EFE3CE
 let creamDim = NSColor(red: 0.659, green: 0.584, blue: 0.502, alpha: 1.0) // #A89580
