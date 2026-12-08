@@ -539,6 +539,8 @@ final class SwitchModel: ObservableObject {
         // A list wraps; a grid stays in the column and stops at the edge, like Finder's icon view.
         case .up:    if cols == 1 { selected = (selected - 1 + n) % n } else if selected >= cols { selected -= cols }
         case .down:  selected = cols == 1 ? (selected + 1) % n : Self.gridDown(from: selected, cols: cols, count: n)
+        case .first: selected = 0
+        case .last:  selected = n - 1
         }
     }
 

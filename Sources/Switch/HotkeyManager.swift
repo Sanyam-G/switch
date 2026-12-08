@@ -6,7 +6,7 @@ import os
 
 final class HotkeyManager {
     enum Mode { case allWindows, currentApp, spaces }
-    enum Direction { case left, right, up, down }
+    enum Direction { case left, right, up, down, first, last }
 
     /// How a binding arms the picker: base mode plus per-binding overrides (#131, #130).
     struct ArmStyle {
@@ -95,6 +95,8 @@ final class HotkeyManager {
     private static let kcRightArrow = CGKeyCode(kVK_RightArrow)
     private static let kcDownArrow = CGKeyCode(kVK_DownArrow)
     private static let kcUpArrow = CGKeyCode(kVK_UpArrow)
+    private static let kcHome = CGKeyCode(kVK_Home)
+    private static let kcEnd = CGKeyCode(kVK_End)
     private static let kcBacktick = CGKeyCode(kVK_ANSI_Grave)
     private static let kcDigits: [CGKeyCode] = [18, 19, 20, 21, 23, 22, 26, 28, 25]
     private static let kcKeypadDigits: [CGKeyCode] = [83, 84, 85, 86, 87, 88, 89, 91, 92]
@@ -676,6 +678,9 @@ final class HotkeyManager {
         case Self.kcRightArrow: return .right
         case Self.kcDownArrow:  return .down
         case Self.kcUpArrow:    return .up
+        // Fn-← and Fn-→ on laptop keyboards.
+        case Self.kcHome:       return .first
+        case Self.kcEnd:        return .last
         default:                return nil
         }
     }
