@@ -41,6 +41,9 @@ final class SwitchModel: ObservableObject {
     private var armSelfHadKeyWindow = false
     private var quitPIDs: Set<pid_t> = []
     private var thumbnailTask: Task<Void, Never>?
+    /// The refresh timer's round in flight. A tick skips while one runs; cancel() stops it.
+    private var refreshTask: Task<Void, Never>?
+    private var refreshRound = 0
     var pointerWindowID: CGWindowID?
     /// Uptime at the last arm, for the perf log's first list and first thumbnail lines.
     private var armStartedAt: UInt64 = 0
@@ -383,15 +386,20 @@ final class SwitchModel: ObservableObject {
         refreshTimer?.invalidate()
         refreshTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
             Task { @MainActor in
-                guard let self else { return }
+                guard let self, self.refreshTask == nil else { return }
                 guard SwitchPreferences.shared.showThumbnails else { return }
                 let ws = self.windows.filter { !$0.isWindowless }
                 guard !ws.isEmpty, self.visible else { return }
-                let interval = Perf.begin("Refresh round")
-                await self.fetchThumbnails(for: ws, force: self.mode != .spaces, batch: true)
-                // Over 1.5s overlaps the next round; visible false means it outlived the picker.
-                if let interval {
-                    Perf.signposter.endInterval("Refresh round", interval, "\(ws.count) windows, visible \(self.visible)")
+                self.refreshRound &+= 1
+                let round = self.refreshRound
+                self.refreshTask = Task {
+                    let interval = Perf.begin("Refresh round")
+                    await self.fetchThumbnails(for: ws, force: self.mode != .spaces, batch: true)
+                    if let interval {
+                        Perf.signposter.endInterval("Refresh round", interval, "\(ws.count) windows, cancelled \(Task.isCancelled)")
+                    }
+                    // A round cancelled by a close can finish after the next open has started its own.
+                    if self.refreshRound == round { self.refreshTask = nil }
                 }
             }
         }
@@ -613,6 +621,8 @@ final class SwitchModel: ObservableObject {
         refreshTimer = nil
         thumbnailTask?.cancel()
         thumbnailTask = nil
+        refreshTask?.cancel()
+        refreshTask = nil
     }
 
     private func fetchThumbnails(for windows: [WindowInfo], force: Bool, batch: Bool = false) async {

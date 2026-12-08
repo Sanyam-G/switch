@@ -36,6 +36,8 @@ actor WindowSnapshotter {
             if let interval { Perf.signposter.endInterval("Snapshot", interval, "\(outcome, privacy: .public), force \(force)") }
         }
         if !force, let img = cache[id] { outcome = "hit"; return img }
+        // A closed picker cancels its rounds; their queued captures would only be thrown away.
+        guard !Task.isCancelled else { outcome = "cancelled"; return cache[id] }
         // Services start without Screen Recording now (#198); skip captures that would come back blank.
         guard CGPreflightScreenCaptureAccess() else { return nil }
         if inFlight.contains(id) { return nil }
