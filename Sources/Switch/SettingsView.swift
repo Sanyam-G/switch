@@ -22,6 +22,7 @@ struct SettingsView: View {
     @State private var tab: SettingsTab = .general
     @State private var draggedApp: String?
     @State private var openWindows: [WindowInfo] = []
+    @State private var confirmHotkeyReset = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -96,11 +97,17 @@ struct SettingsView: View {
                                 .font(.system(size: 11))
                                 .foregroundStyle(.red)
                         }
-                        HStack {
-                            caption("Sticky: ⌘W/Q/H · Hold: ⇧⌘W/Q/H · ⇧ reverse")
+                        HStack(alignment: .top) {
+                            caption("In the picker, ⇧⌘W closes a window, ⇧⌘Q quits its app and ⇧⌘H hides it. Leave out ⇧ when the picker is sticky or Type to filter is off.")
+                                .fixedSize(horizontal: false, vertical: true)
                             Spacer()
-                            Button("Reset") { model.resetHotkeys() }
-                            .controlSize(.small)
+                            Button("Reset hotkeys…") { confirmHotkeyReset = true }
+                                .controlSize(.small)
+                                .confirmationDialog("Reset hotkeys?", isPresented: $confirmHotkeyReset) {
+                                    Button("Reset hotkeys", role: .destructive) { model.resetHotkeys() }
+                                } message: {
+                                    Text("All windows goes back to ⌘Tab and Current app to ⌥`. Every other hotkey is cleared.")
+                                }
                         }
                         .padding(.top, 4)
                     }
