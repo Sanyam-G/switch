@@ -78,7 +78,7 @@ final class SwitcherWindow: NSPanel {
         // Re-asserted every present so the panel migrates across Spaces.
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         animationBehavior = SwitchPreferences.shared.disableAnimations ? .none : .default
-        layout(on: Self.pickerScreen())
+        layout(on: model.panelScreen())
         orderFrontRegardless()
     }
 
@@ -89,15 +89,46 @@ final class SwitcherWindow: NSPanel {
     static func pickerScreen() -> NSScreen? {
         switch SwitchPreferences.shared.pickerDisplay {
         case .mouse:
-            let cursor = NSEvent.mouseLocation
-            return NSScreen.screens.first(where: { NSMouseInRect(cursor, $0.frame, false) })
-                ?? NSScreen.main
+            return mouseScreen() ?? NSScreen.main
         case .active:
-            // NSScreen.main is the screen holding the key window, not the primary display.
-            return NSScreen.main
+            // NSScreen.main can follow Switch's own key window, on any Space, so an open Settings window would win (#214).
+            let ownWindowOpen = NSApp.windows.contains { $0.isVisible && $0.styleMask.contains(.titled) }
+            return ownWindowOpen ? frontmostWindowScreen() ?? mouseScreen() ?? NSScreen.main : NSScreen.main
         case .primary:
             return NSScreen.screens.first
         }
+    }
+
+    private static func mouseScreen() -> NSScreen? {
+        let cursor = NSEvent.mouseLocation
+        return NSScreen.screens.first { NSMouseInRect(cursor, $0.frame, false) }
+    }
+
+    /// The screen showing most of the frontmost app's topmost window.
+    private static func frontmostWindowScreen() -> NSScreen? {
+        guard let app = NSWorkspace.shared.frontmostApplication,
+              let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
+        else { return nil }
+        let pids = [app.processIdentifier] + WindowEnumerator.helperPIDs(hostedBy: app.bundleIdentifier)
+        // Front to back; invisible and tiny helper windows don't count.
+        let front = list.lazy.compactMap { d -> CGRect? in
+            guard let pid = d[kCGWindowOwnerPID as String] as? pid_t, pids.contains(pid), d[kCGWindowLayer as String] as? Int == 0,
+                  (d[kCGWindowAlpha as String] as? Double ?? 0) > 0,
+                  let b = (d[kCGWindowBounds as String] as? NSDictionary).flatMap({ CGRect(dictionaryRepresentation: $0) }),
+                  b.width >= 100, b.height >= 80 else { return nil }
+            return b
+        }.first
+        let screens = NSScreen.screens
+        return front.flatMap { mostOverlap(cgRect: $0, frames: screens.map(\.frame)) }.map { screens[$0] }
+    }
+
+    /// Index of the frame covering most of a kCGWindowBounds rect. CG's origin is the primary display's top-left, NSScreen's its bottom-left.
+    static func mostOverlap(cgRect: CGRect, frames: [CGRect]) -> Int? {
+        guard let primaryMaxY = frames.first?.maxY else { return nil }
+        let r = CGRect(x: cgRect.minX, y: primaryMaxY - cgRect.maxY, width: cgRect.width, height: cgRect.height)
+        let areas = frames.map { f -> CGFloat in let i = f.intersection(r); return i.isNull ? 0 : i.width * i.height }
+        guard let best = areas.indices.max(by: { areas[$0] < areas[$1] }), areas[best] > 0 else { return nil }
+        return best
     }
 }
 

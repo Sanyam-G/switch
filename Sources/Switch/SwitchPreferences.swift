@@ -192,6 +192,11 @@ final class SwitchPreferences: ObservableObject {
         didSet { UserDefaults.standard.set(includeWindowlessApps, forKey: SwitchPreferences.includeWindowlessKey) }
     }
 
+    /// Finder never quits, so it can't leave the windowless rows on its own (#215).
+    @Published var hideWindowlessFinder: Bool {
+        didSet { UserDefaults.standard.set(hideWindowlessFinder, forKey: SwitchPreferences.hideWindowlessFinderKey) }
+    }
+
     @Published var hideMenuBarIcon: Bool {
         didSet { UserDefaults.standard.set(hideMenuBarIcon, forKey: SwitchPreferences.hideMenuBarIconKey) }
     }
@@ -331,6 +336,7 @@ final class SwitchPreferences: ObservableObject {
     nonisolated static let staticOrderKey = "switch.staticOrder"
     nonisolated static let appOrderKey = "switch.appOrder"
     nonisolated static let includeWindowlessKey = "switch.includeWindowlessApps"
+    nonisolated static let hideWindowlessFinderKey = "switch.hideWindowlessFinder"
     nonisolated static let hideMenuBarIconKey = "switch.hideMenuBarIcon"
     nonisolated static let showThumbnailsKey = "switch.showThumbnails"
     nonisolated static let showStoplightsKey = "switch.showStoplights"
@@ -381,6 +387,7 @@ final class SwitchPreferences: ObservableObject {
         staticOrder = UserDefaults.standard.bool(forKey: SwitchPreferences.staticOrderKey)
         appOrder = UserDefaults.standard.stringArray(forKey: SwitchPreferences.appOrderKey) ?? []
         includeWindowlessApps = UserDefaults.standard.bool(forKey: SwitchPreferences.includeWindowlessKey)
+        hideWindowlessFinder = UserDefaults.standard.bool(forKey: SwitchPreferences.hideWindowlessFinderKey)
         hideMenuBarIcon = UserDefaults.standard.bool(forKey: SwitchPreferences.hideMenuBarIconKey)
         showThumbnails = Self.storedShowThumbnails
         showStoplights = (UserDefaults.standard.object(forKey: SwitchPreferences.showStoplightsKey) as? Bool) ?? true

@@ -17,8 +17,8 @@ final class SwitchModel: ObservableObject {
     /// Effective sticky for this invocation: global pref or a dedicated sticky binding (#131).
     @Published var stickySession = false
     private var currentSpaceOnly = false
-    /// Picker display in CGWindow coordinates, captured at arm. Nil when the display filter is off.
-    private var armDisplayFrame: CGRect?
+    /// Picker display captured at arm, in CGWindow coordinates. Nil when the display filter is off.
+    private var armDisplay: (id: NSNumber?, frame: CGRect)?
     private var armFrontWindowID: CGWindowID?
     private var armReverse = false
     /// Each listed window's position in the snapshot's z-order, for ranking unstamped windows by recency.
@@ -44,6 +44,18 @@ final class SwitchModel: ObservableObject {
         for (q, t) in [("memo", "メモ"), ("weixin", "微信"), ("cafe", "Café"), ("sa", "Safari")] {
             assert(Self.fuzzyScore(pattern: Self.norm(q), target: Self.norm(t)) != nil, "\(q) should match \(t)")
         }
+        // Window 1-4 over window 5, two full rows, one row.
+        for (from, count, to) in [(0, 5, 4), (1, 5, 4), (3, 5, 4), (4, 5, 4), (3, 8, 7), (5, 8, 5), (1, 4, 1), (0, 1, 0)] {
+            assert(Self.gridDown(from: from, cols: 4, count: count) == to, "Down from \(from) of \(count) should be \(to)")
+        }
+        // Primary, a display to its right, one below.
+        let frames = [CGRect(x: 0, y: 0, width: 100, height: 100), CGRect(x: 100, y: 20, width: 80, height: 80),
+                      CGRect(x: 0, y: -60, width: 100, height: 60)]
+        for (rect, screen) in [(CGRect(x: 10, y: 10, width: 50, height: 50), 0), (CGRect(x: 80, y: 10, width: 60, height: 30), 1),
+                               (CGRect(x: 100, y: 0, width: 80, height: 80), 1), (CGRect(x: 10, y: 90, width: 50, height: 50), 2)] {
+            assert(SwitcherWindow.mostOverlap(cgRect: rect, frames: frames) == screen, "\(rect) should be on screen \(screen)")
+        }
+        assert(SwitcherWindow.mostOverlap(cgRect: CGRect(x: 900, y: 900, width: 5, height: 5), frames: frames) == nil)
     }
     #endif
 
@@ -112,8 +124,8 @@ final class SwitchModel: ObservableObject {
         self.mode = style.mode
         stickySession = style.sticky
         currentSpaceOnly = style.currentSpaceOnly
-        armDisplayFrame = (style.currentDisplayOnly || SwitchPreferences.shared.currentDisplayOnly)
-            ? SwitcherWindow.pickerScreen().map(Self.cgFrame) : nil
+        armDisplay = (style.currentDisplayOnly || SwitchPreferences.shared.currentDisplayOnly)
+            ? SwitcherWindow.pickerScreen().map(Self.captured) : nil
         armReverse = style.reverse
         quitPIDs.removeAll()
         filterText = ""
@@ -243,7 +255,7 @@ final class SwitchModel: ObservableObject {
         if !SwitchPreferences.shared.showCrossSpace || currentSpaceOnly {
             cross = cross.filter { !$0.isCrossSpace }
         }
-        if let display = armDisplayFrame {
+        if let display = armDisplay?.frame {
             drop { !$0.bounds.intersects(display) }
         }
         let activeFront = WindowMRU.mostRecent(in: active) ?? active.first
@@ -286,6 +298,7 @@ final class SwitchModel: ObservableObject {
             let ownBundle = Bundle.main.bundleIdentifier
             let blacklist = SwitchPreferences.shared.blacklist
             let included = SwitchPreferences.shared.includedAppNames
+            let hideFinder = SwitchPreferences.shared.hideWindowlessFinder
             let extras = NSWorkspace.shared.runningApplications
                 .filter {
                     // Included names admit menu-bar apps, never faceless agents (.prohibited).
@@ -295,6 +308,7 @@ final class SwitchModel: ObservableObject {
                         && $0.bundleIdentifier.map(switchableBundles.contains) != true
                         && $0.bundleIdentifier != ownBundle
                         && $0.bundleIdentifier.map(blacklist.contains) != true
+                        && !(hideFinder && $0.bundleIdentifier == "com.apple.finder")
                 }
                 .sorted { ($0.localizedName ?? "") < ($1.localizedName ?? "") }
                 .map { app in
@@ -439,8 +453,13 @@ final class SwitchModel: ObservableObject {
         case .right: selected = (selected + 1) % n
         // A list wraps; a grid stays in the column and stops at the edge, like Finder's icon view.
         case .up:    if cols == 1 { selected = (selected - 1 + n) % n } else if selected >= cols { selected -= cols }
-        case .down:  if cols == 1 { selected = (selected + 1) % n } else if selected + cols < n { selected += cols }
+        case .down:  selected = cols == 1 ? (selected + 1) % n : Self.gridDown(from: selected, cols: cols, count: n)
         }
+    }
+
+    /// Down from a column the shorter last row doesn't reach lands on its last window (#213).
+    nonisolated static func gridDown(from i: Int, cols: Int, count n: Int) -> Int {
+        i / cols < (n - 1) / cols ? min(i + cols, n - 1) : i
     }
 
     func pickIndex(_ index: Int) {
@@ -517,6 +536,16 @@ final class SwitchModel: ObservableObject {
         return CGRect(x: f.minX, y: primaryMaxY - f.maxY, width: f.width, height: f.height)
     }
 
+    private static func captured(_ screen: NSScreen) -> (id: NSNumber?, frame: CGRect) { (screen.displayID, cgFrame(screen)) }
+
+    /// The display the list is limited to. Unplugged since arm, the panel and the next refresh move to a fresh pick together.
+    func panelScreen() -> NSScreen? {
+        guard let armed = armDisplay else { return SwitcherWindow.pickerScreen() }
+        let screen = NSScreen.screens.first { $0.displayID == armed.id } ?? SwitcherWindow.pickerScreen()
+        armDisplay = screen.map(Self.captured)
+        return screen
+    }
+
     func commit(stickyQuickTap: Bool = false) {
         let list = filteredWindows
         // Sticky preselects the current window, so a quick tap flips to the previous one instead (#96).
@@ -571,4 +600,8 @@ final class SwitchModel: ObservableObject {
             thumbnails.merge(collected) { _, new in new }
         }
     }
+}
+
+private extension NSScreen {
+    var displayID: NSNumber? { deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber }
 }
