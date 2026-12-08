@@ -5,7 +5,7 @@ private enum SettingsTab: String, SettingChoice {
     case general, picker, permissions, appearance, about
 }
 
-struct SettingsRowBackground: View {
+private struct SettingsRowBackground: View {
     var body: some View {
         RoundedRectangle(cornerRadius: 10, style: .continuous)
             .fill(Color(nsColor: .controlBackgroundColor).opacity(0.5))
@@ -97,17 +97,14 @@ struct SettingsView: View {
                                 .foregroundStyle(.red)
                         }
                         HStack {
-                            Text("Sticky: ⌘W/Q/H · Hold: ⇧⌘W/Q/H · ⇧ reverse")
-                                .font(.system(size: 11))
-                                .foregroundStyle(.secondary)
+                            caption("Sticky: ⌘W/Q/H · Hold: ⇧⌘W/Q/H · ⇧ reverse")
                             Spacer()
                             Button("Reset") { model.resetHotkeys() }
                             .controlSize(.small)
                         }
                         .padding(.top, 4)
                     }
-                    .padding(14)
-                    .background(SettingsRowBackground())
+                    .settingsCard()
                 }
 
                 section("Updates") {
@@ -324,13 +321,9 @@ struct SettingsView: View {
     private var appOrderList: some View {
         let apps = orderedPickerApps()
         return VStack(alignment: .leading, spacing: 6) {
-            Text("Drag to reorder. Unranked apps fall to the bottom alphabetically.")
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
+            caption("Drag to reorder. Unranked apps fall to the bottom alphabetically.")
             if apps.isEmpty {
-                Text("No windows open right now.")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.tertiary)
+                emptyNote("No windows open right now.")
             } else {
                 VStack(spacing: 2) {
                     ForEach(apps, id: \.self) { name in
@@ -402,91 +395,73 @@ struct SettingsView: View {
 
     private func stringListSection(_ title: String, caption: String, emptyText: String, placeholder: String,
                                    items: Binding<[String]>, draft: Binding<String>) -> some View {
-        section(title) {
-            VStack(alignment: .leading, spacing: 10) {
-                Text(caption)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                if items.wrappedValue.isEmpty {
-                    Text(emptyText)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.tertiary)
-                        .padding(.vertical, 4)
-                } else {
-                    VStack(spacing: 4) {
-                        ForEach(items.wrappedValue, id: \.self) { text in
-                            HStack(spacing: 8) {
-                                Text(text).font(.system(size: 12))
-                                Spacer()
-                                Button {
-                                    items.wrappedValue.removeAll { $0 == text }
-                                } label: {
-                                    Image(systemName: "xmark.circle.fill")
-                                        .foregroundStyle(.secondary)
-                                }
-                                .buttonStyle(.plain)
-                            }
-                            .padding(.vertical, 4)
-                            .padding(.horizontal, 6)
-                        }
-                    }
+        listSection(title, caption: caption, emptyText: emptyText, isEmpty: items.wrappedValue.isEmpty) {
+            ForEach(items.wrappedValue, id: \.self) { text in
+                HStack(spacing: 8) {
+                    Text(text).font(.system(size: 12))
+                    Spacer()
+                    removeButton { items.wrappedValue.removeAll { $0 == text } }
                 }
-                TextField(placeholder, text: draft)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 11))
-                    .frame(width: 260)
-                    .onSubmit {
-                        let t = draft.wrappedValue.trimmingCharacters(in: .whitespaces)
-                        guard !t.isEmpty, !items.wrappedValue.contains(t) else { return }
-                        items.wrappedValue.append(t)
-                        draft.wrappedValue = ""
-                    }
+                .padding(.vertical, 4)
+                .padding(.horizontal, 6)
             }
-            .padding(14)
-            .background(SettingsRowBackground())
+        } add: {
+            TextField(placeholder, text: draft)
+                .textFieldStyle(.roundedBorder)
+                .font(.system(size: 11))
+                .frame(width: 260)
+                .onSubmit {
+                    let t = draft.wrappedValue.trimmingCharacters(in: .whitespaces)
+                    guard !t.isEmpty, !items.wrappedValue.contains(t) else { return }
+                    items.wrappedValue.append(t)
+                    draft.wrappedValue = ""
+                }
         }
     }
 
     private func appListSection(_ title: String, caption: String, emptyText: String, apps: Binding<Set<String>>) -> some View {
+        listSection(title, caption: caption, emptyText: emptyText, isEmpty: apps.wrappedValue.isEmpty) {
+            ForEach(Array(apps.wrappedValue).sorted(by: { sortKey($0) < sortKey($1) }), id: \.self) { bid in
+                appRow(bundleID: bid) { apps.wrappedValue.remove(bid) }
+            }
+        } add: {
+            Menu {
+                ForEach(addableApps(excluding: apps.wrappedValue), id: \.bundleIdentifier) { app in
+                    Button {
+                        if let bid = app.bundleIdentifier {
+                            apps.wrappedValue.insert(bid)
+                        }
+                    } label: {
+                        if let icon = app.icon {
+                            Image(nsImage: icon)
+                        }
+                        Text(app.localizedName ?? app.bundleIdentifier ?? "—")
+                    }
+                }
+            } label: {
+                Text("+ Add app")
+                    .font(.system(size: 11, weight: .medium))
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+        }
+    }
+
+    /// A caption, then the rows or a note that there are none, then the control that adds one.
+    private func listSection<Rows: View, Add: View>(_ title: String, caption captionText: String, emptyText: String, isEmpty: Bool,
+                                                    @ViewBuilder rows: () -> Rows, @ViewBuilder add: () -> Add) -> some View {
         section(title) {
             VStack(alignment: .leading, spacing: 10) {
-                Text(caption)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                if apps.wrappedValue.isEmpty {
-                    Text(emptyText)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.tertiary)
+                caption(captionText)
+                if isEmpty {
+                    emptyNote(emptyText)
                         .padding(.vertical, 4)
                 } else {
-                    VStack(spacing: 4) {
-                        ForEach(Array(apps.wrappedValue).sorted(by: { sortKey($0) < sortKey($1) }), id: \.self) { bid in
-                            appRow(bundleID: bid) { apps.wrappedValue.remove(bid) }
-                        }
-                    }
+                    VStack(spacing: 4) { rows() }
                 }
-                Menu {
-                    ForEach(addableApps(excluding: apps.wrappedValue), id: \.bundleIdentifier) { app in
-                        Button {
-                            if let bid = app.bundleIdentifier {
-                                apps.wrappedValue.insert(bid)
-                            }
-                        } label: {
-                            if let icon = app.icon {
-                                Image(nsImage: icon)
-                            }
-                            Text(app.localizedName ?? app.bundleIdentifier ?? "—")
-                        }
-                    }
-                } label: {
-                    Text("+ Add app")
-                        .font(.system(size: 11, weight: .medium))
-                }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
+                add()
             }
-            .padding(14)
-            .background(SettingsRowBackground())
+            .settingsCard()
         }
     }
 
@@ -506,11 +481,7 @@ struct SettingsView: View {
                     .lineLimit(1)
             }
             Spacer()
-            Button(action: onRemove) {
-                Image(systemName: "xmark.circle.fill")
-                    .foregroundStyle(.secondary)
-            }
-            .buttonStyle(.plain)
+            removeButton(action: onRemove)
         }
         .padding(.vertical, 4)
         .padding(.horizontal, 6)
@@ -563,35 +534,26 @@ struct SettingsView: View {
                         Text(prefs.accent.label)
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(.secondary)
-                        Text("Accent shows up in the selection highlight and across this Settings window.")
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
+                        caption("Accent shows up in the selection highlight and across this Settings window.")
                     }
-                    .padding(14)
-                    .background(SettingsRowBackground())
+                    .settingsCard()
                 }
 
                 section("Theme") {
                     VStack(alignment: .leading, spacing: 12) {
                         segmented("Theme", $prefs.appearance)
-                        Text("Light or dark for the picker and this window, or follow the system.")
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
+                        caption("Light or dark for the picker and this window, or follow the system.")
                     }
-                    .padding(14)
-                    .background(SettingsRowBackground())
+                    .settingsCard()
                 }
 
                 section("Background") {
                     VStack(alignment: .leading, spacing: 12) {
                         segmented("Background", $prefs.backgroundBlur)
                         blurPreview
-                        Text("How much the desktop blurs through the picker background.")
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
+                        caption("How much the desktop blurs through the picker background.")
                     }
-                    .padding(14)
-                    .background(SettingsRowBackground())
+                    .settingsCard()
                 }
 
                 section("Picker") {
@@ -742,16 +704,33 @@ struct SettingsView: View {
         HStack(alignment: .center, spacing: 14) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(title).font(.system(size: 13, weight: .medium))
-                Text(detail)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                caption(detail)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 8)
             trailing()
         }
-        .padding(14)
-        .background(SettingsRowBackground())
+        .settingsCard()
+    }
+
+    private func caption(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 11))
+            .foregroundStyle(.secondary)
+    }
+
+    private func emptyNote(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 11))
+            .foregroundStyle(.tertiary)
+    }
+
+    private func removeButton(action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: "xmark.circle.fill")
+                .foregroundStyle(.secondary)
+        }
+        .buttonStyle(.plain)
     }
 
     private func toggleRow(_ title: String, _ detail: String, _ isOn: Binding<Bool>) -> some View {
@@ -776,9 +755,7 @@ struct SettingsView: View {
                 Spacer()
             }
             if let detail {
-                Text(detail)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                caption(detail)
                     .padding(.leading, 112)
             }
         }
@@ -786,9 +763,7 @@ struct SettingsView: View {
 
     private func hotkeyBindingRow(row: String, label: String, slot: HotkeyConfig.Slot) -> some View {
         HStack(spacing: 8) {
-            Text(label)
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
+            caption(label)
                 .frame(width: 76, alignment: .leading)
             KeyRecorderField(
                 binding: model.bindings[slot],
@@ -798,12 +773,8 @@ struct SettingsView: View {
             )
             .frame(width: 150, height: 28)
             if model.bindings[slot] != nil {
-                Button { model.apply(nil, to: slot) } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-                .help("Clear \(label.lowercased()) shortcut")
+                removeButton { model.apply(nil, to: slot) }
+                    .help("Clear \(label.lowercased()) shortcut")
             }
         }
         .frame(height: 28)
@@ -856,6 +827,8 @@ private struct AppOrderDropDelegate: DropDelegate {
 }
 
 private extension View {
+    func settingsCard() -> some View { padding(14).background(SettingsRowBackground()) }
+
     /// Greys out a setting that has no effect in the current configuration.
     func inert(_ off: Bool) -> some View { disabled(off).opacity(off ? 0.5 : 1) }
 }
