@@ -14,6 +14,9 @@ final class SwitchModel: ObservableObject {
     @Published var filterText: String = "" { didSet { refilter() } }
     /// `windows` narrowed and ranked by `filterText`. Stored: the view reads it several times per pass.
     private(set) var filteredWindows: [WindowInfo] = []
+    /// App names and titles romanized for the filter, so only the first keystroke pays for the transliteration.
+    /// Keyed by the raw string, so a changed title gets its own entry. Emptied when the picker closes.
+    private var normCache: [String: String] = [:]
     @Published var panelSize = CGSize(width: 880, height: 560)
     /// Effective sticky for this invocation: global pref or a dedicated sticky binding (#131).
     @Published var stickySession = false
@@ -90,7 +93,12 @@ final class SwitchModel: ObservableObject {
                 Perf.signposter.endInterval("Refilter", interval, "\(self.windows.count) windows, filter \(self.filterText.count) characters, \(self.filteredWindows.count) shown")
             }
         }
-        filteredWindows = WindowFilter.ranked(windows, by: filterText)
+        filteredWindows = WindowFilter.ranked(windows, by: filterText) { s in
+            if let hit = normCache[s] { return hit }
+            let n = WindowFilter.norm(s)
+            normCache[s] = n
+            return n
+        }
     }
 
     /// Shared with the panel sizer so it reserves the header only when the view draws one.
@@ -583,6 +591,7 @@ final class SwitchModel: ObservableObject {
         windows = []
         thumbnails = [:]
         filterText = ""
+        normCache = [:]
         refreshTimer?.invalidate()
         refreshTimer = nil
         thumbnailTask?.cancel()

@@ -3,12 +3,13 @@ import Foundation
 /// Type to filter's matching and ranking. Kept out of SwitchModel so tools/bench can time it.
 enum WindowFilter {
     /// `windows` narrowed and ranked by `filter`; all of them, in order, when the filter is empty.
-    static func ranked(_ windows: [WindowInfo], by filter: String) -> [WindowInfo] {
+    /// `normalize` is `norm` or a cached copy of it, for the app names and titles.
+    static func ranked(_ windows: [WindowInfo], by filter: String, normalize: (String) -> String = WindowFilter.norm) -> [WindowInfo] {
         let q = norm(filter)
         guard !q.isEmpty else { return windows }
         let scored: [(WindowInfo, Bool, Int)] = windows.compactMap { w in
-            if let a = fuzzyScore(pattern: q, target: norm(w.appName)) { return (w, true, a) }
-            return fuzzyScore(pattern: q, target: norm(w.title)).map { (w, false, $0) }
+            if let a = fuzzyScore(pattern: q, target: normalize(w.appName)) { return (w, true, a) }
+            return fuzzyScore(pattern: q, target: normalize(w.title)).map { (w, false, $0) }
         }
         // App-name matches before title-only ones, each by its own score; titles change, app names are muscle memory (#205).
         return scored.sorted { $0.1 != $1.1 ? $0.1 : $0.2 > $1.2 }.map { $0.0 }

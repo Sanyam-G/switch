@@ -100,4 +100,22 @@ for q in queries {
     let label = q == "zqxj" ? "4 characters, no match" : "\(q.count) character\(q.count == 1 ? "" : "s")"
     print("  ranked (one keystroke), \(label), \(shown) shown: \(summary(times))")
 }
+// What SwitchModel.refilter runs once the first keystroke has filled its cache of normalized strings.
+var normCache: [String: String] = [:]
+func cachedNorm(_ s: String) -> String {
+    if let hit = normCache[s] { return hit }
+    let n = WindowFilter.norm(s)
+    normCache[s] = n
+    return n
+}
+_ = WindowFilter.ranked(all, by: queries[0], normalize: cachedNorm)
+for q in queries {
+    var times: [Double] = []
+    var shown = 0
+    for _ in 0..<filterRuns {
+        times.append(milliseconds { shown = WindowFilter.ranked(all, by: q, normalize: cachedNorm).count })
+    }
+    let label = q == "zqxj" ? "4 characters, no match" : "\(q.count) character\(q.count == 1 ? "" : "s")"
+    print("  ranked with a warm cache, \(label), \(shown) shown: \(summary(times))")
+}
 if sink == 42 { print("") }  // Keeps the optimizer from dropping the timed work.
