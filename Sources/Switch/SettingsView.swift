@@ -219,7 +219,8 @@ struct SettingsView: View {
                           $prefs.backtickReverses)
                 Divider().opacity(0.4)
                 sliderRow("Picker activation delay",
-                          "Hold the hotkey this long before the picker appears. A quick tap switches to your previous window without showing it. \(Int(prefs.pickerActivationDelay))ms",
+                          "Hold the hotkey this long before the picker appears. A quick tap switches to your previous window without showing it.",
+                          shown: "\(Int(prefs.pickerActivationDelay)) ms",
                           value: $prefs.pickerActivationDelay, in: 0...300, step: 10)
             }
         }
@@ -313,12 +314,11 @@ struct SettingsView: View {
         }
     }
 
-    private var panelWidthDetail: String {
+    private var panelWidthPoints: String {
         let points = Int((prefs.verticalList
             ? max(SwitchPreferences.minListPanelWidth, SwitchPreferences.defaultListPanelWidth * prefs.panelWidthScale)
             : SwitchPreferences.defaultGridPanelWidth * prefs.panelWidthScale).rounded())
-        let layout = prefs.verticalList ? "list" : "grid"
-        return "Width of the picker, independent of thumbnail size. \(points)pt (\(layout))"
+        return "\(points) pt"
     }
 
     private func resetSizing() {
@@ -635,26 +635,27 @@ struct SettingsView: View {
 
                 section("Sizing") {
                     VStack(spacing: 0) {
-                        intSliderRow("Columns", "Number of columns in the grid view. \(prefs.gridColumns)",
-                                     value: $prefs.gridColumns, in: 3...6)
+                        intSliderRow("Columns", "Number of columns in the grid view.",
+                                     shown: "\(prefs.gridColumns)", value: $prefs.gridColumns, in: 3...6)
                             .inert(prefs.verticalList)
                         Divider().opacity(0.4)
-                        intSliderRow("Grid rows", "Rows visible at once in the grid view. \(prefs.maxGridRows)",
-                                     value: $prefs.maxGridRows, in: 2...10)
+                        intSliderRow("Grid rows", "Rows visible at once in the grid view.",
+                                     shown: "\(prefs.maxGridRows)", value: $prefs.maxGridRows, in: 2...10)
                             .inert(prefs.verticalList)
                         Divider().opacity(0.4)
-                        intSliderRow("List rows", "Rows visible at once in the list view and the Spaces picker. \(prefs.maxListRows)",
-                                     value: $prefs.maxListRows, in: 4...20)
+                        intSliderRow("List rows", "Rows visible at once in the list view and the Spaces picker.",
+                                     shown: "\(prefs.maxListRows)", value: $prefs.maxListRows, in: 4...20)
                         Divider().opacity(0.4)
-                        sliderRow("Panel width", panelWidthDetail, value: $prefs.panelWidthScale,
+                        sliderRow("Panel width", "Width of the picker, independent of thumbnail size.",
+                                  shown: panelWidthPoints, value: $prefs.panelWidthScale,
                                   in: SwitchPreferences.minPanelWidthScale...SwitchPreferences.maxPanelWidthScale, step: 0.05)
                         Divider().opacity(0.4)
-                        sliderRow("Thumbnail size", "Height of each window preview. \(Int(prefs.thumbnailHeight))pt",
-                                  value: $prefs.thumbnailHeight, in: 80...300, step: 5)
+                        sliderRow("Thumbnail size", "Height of each window preview.",
+                                  shown: "\(Int(prefs.thumbnailHeight)) pt", value: $prefs.thumbnailHeight, in: 80...300, step: 5)
                             .inert(prefs.verticalList || !prefs.showThumbnails)
                         Divider().opacity(0.4)
-                        sliderRow("App icon size", "Size of the app icon on each tile and list row. \(Int(prefs.appIconSize))pt",
-                                  value: $prefs.appIconSize, in: 20...48, step: 2)
+                        sliderRow("App icon size", "Size of the app icon on each tile and list row.",
+                                  shown: "\(Int(prefs.appIconSize)) pt", value: $prefs.appIconSize, in: 20...48, step: 2)
                         Divider().opacity(0.4)
                         row(title: "Reset sizing",
                             detail: "Restore panel width, columns, rows, thumbnail size, and app icon size.") {
@@ -673,17 +674,28 @@ struct SettingsView: View {
 
     // MARK: - Building blocks
 
-    private func sliderRow(_ title: String, _ detail: String, value: Binding<Double>, in range: ClosedRange<Double>, step: Double) -> some View {
+    /// `shown` is the current value with its unit, in a fixed column before the slider.
+    private func sliderRow(_ title: String, _ detail: String, shown: String,
+                           value: Binding<Double>, in range: ClosedRange<Double>, step: Double) -> some View {
         row(title: title, detail: detail) {
+            Text(shown)
+                .font(.system(size: 11))
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .frame(width: 52, alignment: .trailing)
+                .accessibilityHidden(true)
             Slider(value: value, in: range, step: step) { Text(title) }
                 .labelsHidden()
                 .frame(width: 140)
                 .tint(prefs.accent.color)
+                .accessibilityValue(shown)
         }
     }
 
-    private func intSliderRow(_ title: String, _ detail: String, value: Binding<Int>, in range: ClosedRange<Double>) -> some View {
-        sliderRow(title, detail, value: Binding(
+    private func intSliderRow(_ title: String, _ detail: String, shown: String,
+                              value: Binding<Int>, in range: ClosedRange<Double>) -> some View {
+        sliderRow(title, detail, shown: shown, value: Binding(
             get: { Double(value.wrappedValue) },
             set: { value.wrappedValue = Int($0.rounded()) }
         ), in: range, step: 1)
