@@ -170,7 +170,8 @@ struct SwitchView: View {
             }
             Spacer()
             if prefs.showWindowCount && !model.filteredWindows.isEmpty {
-                Text(isSpaceMode ? "\(model.filteredWindows.count) spaces" : "\(model.filteredWindows.count)")
+                let n = model.filteredWindows.count
+                Text(isSpaceMode ? "\(n) \(n == 1 ? "Space" : "Spaces")" : "\(n)")
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(.tertiary)
                     .monospacedDigit()
@@ -259,7 +260,7 @@ struct SwitchView: View {
 
     private func hintRow(optional: Bool) -> some View {
         HStack(spacing: 18) {
-            hint("↵", isSpaceMode ? "switch space" : "switch")
+            hint("↵", isSpaceMode ? "go to Space" : "switch")
             hint(navKey, "navigate")
             if optional && prefs.shiftTapReverses { hint("⇧", "reverse") }
             if !isSpaceMode { hint(closeKey, "close") }
