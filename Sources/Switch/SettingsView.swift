@@ -325,12 +325,12 @@ struct SettingsView: View {
     }
 
     private func resetSizing() {
-        prefs.gridColumns = SwitchPreferences.defaultGridColumns
-        prefs.maxListRows = SwitchPreferences.defaultMaxListRows
-        prefs.maxGridRows = SwitchPreferences.defaultMaxGridRows
-        prefs.panelWidthScale = SwitchPreferences.defaultPanelWidthScale
-        prefs.thumbnailHeight = SwitchPreferences.defaultThumbnailHeight
-        prefs.appIconSize = SwitchPreferences.defaultAppIconSize
+        prefs.gridColumns = PrefKeys.gridColumns.fallback
+        prefs.maxListRows = PrefKeys.maxListRows.fallback
+        prefs.maxGridRows = PrefKeys.maxGridRows.fallback
+        prefs.panelWidthScale = PrefKeys.panelWidthScale.fallback
+        prefs.thumbnailHeight = PrefKeys.thumbnailHeight.fallback
+        prefs.appIconSize = PrefKeys.appIconSize.fallback
     }
 
     private var appOrderList: some View {
