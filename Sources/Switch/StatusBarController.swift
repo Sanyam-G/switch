@@ -69,7 +69,7 @@ final class StatusBarController {
         configure(item)
     }
 
-    @objc private func openSettings() { SettingsWindow.shared.show() }
+    @objc private func openSettings() { UtilityWindow.settings.show() }
 
-    @objc private func openAbout() { AboutWindow.shared.show() }
+    @objc private func openAbout() { UtilityWindow.about.show() }
 }

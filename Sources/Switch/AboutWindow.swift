@@ -1,48 +1,6 @@
 import AppKit
 import SwiftUI
 
-@MainActor
-final class AboutWindow {
-    static let shared = AboutWindow()
-    private var window: NSWindow?
-    private init() {}
-
-    func show() {
-        // Stays .accessory, same reason as SettingsWindow.
-        if window == nil {
-            let host = NSHostingController(rootView: AboutView())
-            let win = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 380, height: 360),
-                styleMask: [.titled, .closable],
-                backing: .buffered,
-                defer: false
-            )
-            win.title = "About Switch"
-            win.contentMinSize = NSSize(width: 380, height: 360)
-            win.contentViewController = host
-            win.center()
-            win.isReleasedWhenClosed = false
-            win.delegate = AboutWindowDelegate.shared
-            window = win
-        }
-        NSApp.activate()
-        window?.makeKeyAndOrderFront(nil)
-        window?.orderFrontRegardless()
-    }
-
-    func handleClose() {
-        window = nil
-        demoteIfNoWindows()
-    }
-}
-
-private final class AboutWindowDelegate: NSObject, NSWindowDelegate {
-    static let shared = AboutWindowDelegate()
-    func windowWillClose(_ notification: Notification) {
-        Task { @MainActor in AboutWindow.shared.handleClose() }
-    }
-}
-
 struct AboutView: View {
     var body: some View {
         VStack(spacing: 16) {
