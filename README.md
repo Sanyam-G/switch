@@ -92,7 +92,7 @@ Accessibility, to catch ⌘-Tab and focus windows. Screen Recording, only for th
 
 ## Updates
 
-Built-in. Daily background check, which you can turn off in Settings → General → Updates. Settings → About → Check for Updates for manual. EdDSA-signed appcast via Sparkle.
+Built-in. Daily background check, which you can turn off in Settings → General → Updates. Settings → About → Check for updates, or the same item in the menu bar, for manual. EdDSA-signed appcast via Sparkle.
 
 ## Uninstall
 

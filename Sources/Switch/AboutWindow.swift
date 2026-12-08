@@ -39,7 +39,7 @@ struct AboutView: View {
             Button {
                 NotificationCenter.default.post(name: .switchCheckForUpdates, object: nil)
             } label: {
-                Text("Check for Updates")
+                Text("Check for updates…")
                     .font(.system(size: 11, weight: .medium))
                     .padding(.horizontal, 12)
                     .padding(.vertical, 5)
