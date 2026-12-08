@@ -69,6 +69,10 @@ final class FocusTracker {
     /// Touch MRU on app activation as a backstop; AX observers don't always
     /// fire reliably immediately after an app launches, but didActivate does.
     private func touchFocused(of pid: pid_t) {
+        let interval = Perf.begin("Touch focused")
+        defer {
+            if let interval { Perf.signposter.endInterval("Touch focused", interval, "main \(pthread_main_np() != 0)") }
+        }
         // AX against our own process from its main thread would wait out the timeout; our windows aren't listed anyway.
         guard pid != ProcessInfo.processInfo.processIdentifier,
               let element = AXHelpers.attribute(kAXFocusedWindowAttribute, of: AXHelpers.appElement(for: pid)),
@@ -78,6 +82,10 @@ final class FocusTracker {
 }
 
 private let focusObserverCallback: AXObserverCallback = { _, element, _, _ in
+    let interval = Perf.begin("Focus callback")
+    defer {
+        if let interval { Perf.signposter.endInterval("Focus callback", interval, "main \(pthread_main_np() != 0)") }
+    }
     if let id = AXHelpers.windowID(of: element) {
         WindowMRU.touch(id)
     }

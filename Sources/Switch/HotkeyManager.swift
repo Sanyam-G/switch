@@ -294,6 +294,7 @@ final class HotkeyManager {
         let mask = (1 << CGEventType.keyDown.rawValue) | (1 << CGEventType.flagsChanged.rawValue)
         let info = Unmanaged.passUnretained(self).toOpaque()
         let cb: CGEventTapCallBack = { _, type, event, userInfo in
+            if Perf.on { Perf.signposter.emitEvent("Key event", "type \(type.rawValue)") }
             guard let userInfo else { return Unmanaged.passUnretained(event) }
             let mgr = Unmanaged<HotkeyManager>.fromOpaque(userInfo).takeUnretainedValue()
             return mgr.handle(type: type, event: event)
@@ -563,7 +564,12 @@ final class HotkeyManager {
             if isFirst {
                 $0.stateLock.lock()
                 $0.shownArmGen = gen
+                let tookKeyAt = $0.armedAt
                 $0.stateLock.unlock()
+                // How long main was busy before it got to the arm.
+                if Perf.on, let tookKeyAt {
+                    Perf.signposter.emitEvent("Key to main", "\(Int(Date().timeIntervalSince(tookKeyAt) * 1_000_000)) us")
+                }
                 $0.onArm?(effective)
             } else {
                 $0.onAdvance?(shift, isRepeat)

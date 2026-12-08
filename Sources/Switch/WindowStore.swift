@@ -38,7 +38,11 @@ final class WindowStore {
 
     private func enumerateOnce() {
         DispatchQueue.global(qos: .userInitiated).async { [self] in
+            let sweep = Perf.begin("Sweep")
             let snap = Snapshot(windows: WindowEnumerator.fullSnapshot(), takenAt: Date())
+            if let sweep {
+                Perf.signposter.endInterval("Sweep", sweep, "\(snap.windows.activeSpace.count) here, \(snap.windows.crossSpace.count) elsewhere")
+            }
             lock.lock()
             latest = snap
             if rerunRequested {

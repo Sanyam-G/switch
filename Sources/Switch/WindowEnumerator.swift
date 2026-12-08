@@ -148,14 +148,23 @@ enum WindowEnumerator {
 
     static func fullSnapshot() -> FullSnapshot {
         let sweep = Sweep()
+        let cgLists = Perf.begin("CG lists")
         let rawOnScreen = enumerate(option: [.optionOnScreenOnly, .excludeDesktopElements], sweep)
         let rawEverything = enumerate(option: [.optionAll, .excludeDesktopElements], sweep)
+        if let cgLists {
+            Perf.signposter.endInterval("CG lists", cgLists, "\(rawOnScreen.count) on screen, \(rawEverything.count) in all")
+        }
         let pids = Set(rawEverything.map(\.pid)).union(rawOnScreen.map(\.pid))
         let needsTitle = Set((rawOnScreen + rawEverything).filter(\.title.isEmpty).map(\.id))
+        let axState = Perf.begin("AX state")
         let ax = axWindowState(for: pids, needingTitles: needsTitle)
+        if let axState {
+            Perf.signposter.endInterval("AX state", axState, "\(pids.count) apps, \(ax.axBacked.count) windows")
+        }
         let cid = CGSMainConnectionID()
         let metadata = spaceMetadata(cid: cid)
         let titlesReliable = sweep.titlesReliable
+        let overlayFilter = Perf.begin("Overlay filter")
         // An untitled on-screen window AX doesn't list, from an app whose other windows AX does list,
         // is an overlay: Notes' find highlight (#152), in-process border windows (#154).
         let axPIDs = Set(rawEverything.filter { ax.axBacked.contains($0.id) }.map(\.pid))
@@ -167,6 +176,9 @@ enum WindowEnumerator {
             chromiumBundles.contains(where: { w.bundleID?.hasPrefix($0) == true })
                 && AXWindowCache.element(for: w.id).flatMap { AXHelpers.attribute(kAXSubroleAttribute, of: $0) as? String } == kAXUnknownSubrole
         }.map(\.id))
+        if let overlayFilter {
+            Perf.signposter.endInterval("Overlay filter", overlayFilter, "\(overlays.count) dropped")
+        }
         let onScreen = rawOnScreen.filter { !overlays.contains($0.id) }
         let everything = rawEverything.filter { !overlays.contains($0.id) }
 
@@ -177,7 +189,11 @@ enum WindowEnumerator {
             out.isCrossSpace = !activeIDs.contains(w.id)
             return out
         }
+        let annotate = Perf.begin("Annotate")
         let annotatedAll = annotateAndPrune(marked, ax: ax, axPIDs: axPIDs, cid: cid, metadata: metadata, stageManager: sweep.stageManager, titlesReliable: titlesReliable)
+        if let annotate {
+            Perf.signposter.endInterval("Annotate", annotate, "\(marked.count) in, \(annotatedAll.count) kept")
+        }
         // After annotateAndPrune on purpose: ghost detection keys on the CG title (#111).
         let titledActive = backfillTitles(active, from: ax.titles)
         let fullscreenDupes = fullscreenDuplicates(annotatedAll, axBacked: ax.axBacked)
@@ -214,7 +230,12 @@ enum WindowEnumerator {
         var titles: [CGWindowID: String] = [:]
         var overlays: Set<CGWindowID> = []
         for pid in pids {
-            for ax in AXHelpers.windowList(of: AXHelpers.appElement(for: pid)) {
+            let app = Perf.begin("AX app")
+            let list = AXHelpers.windowList(of: AXHelpers.appElement(for: pid))
+            defer {
+                if let app { Perf.signposter.endInterval("AX app", app, "pid \(pid), \(list.count) windows") }
+            }
+            for ax in list {
                 guard let id = AXHelpers.windowID(of: ax) else { continue }
                 axBacked.insert(id)
                 AXWindowCache.store(ax, for: id)

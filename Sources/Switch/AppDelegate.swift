@@ -245,10 +245,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Every way the picker closes. clearShownArm leaves alone an arm the tap made after this one,
     /// so a stale close can't strand a fresh picker with nothing armed.
     @MainActor private func finish(commit: Bool, stickyQuickTap: Bool = false) {
+        let interval = Perf.begin("Finish")
         cancelPendingPresent()
         hotkey?.clearShownArm()
         if commit { model?.commit(stickyQuickTap: stickyQuickTap) } else { model?.cancel() }
         window?.dismiss()
+        if let interval { Perf.signposter.endInterval("Finish", interval, "commit \(commit)") }
     }
 
     private func cancelPendingPresent() {

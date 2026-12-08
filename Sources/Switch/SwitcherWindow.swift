@@ -75,11 +75,17 @@ final class SwitcherWindow: NSPanel {
     }
 
     func present() {
+        let interval = Perf.begin("Present")
         // Re-asserted every present so the panel migrates across Spaces.
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         animationBehavior = SwitchPreferences.shared.disableAnimations ? .none : .default
         layout(on: model.panelScreen())
         orderFrontRegardless()
+        Perf.end("Present", interval)
+        if Perf.on {
+            // Main gets here after this pass of the run loop, whose Core Animation commit lays out the first frame.
+            DispatchQueue.main.async { Perf.event("Present committed") }
+        }
     }
 
     func dismiss() {

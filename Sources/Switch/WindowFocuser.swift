@@ -46,16 +46,25 @@ enum WindowFocuser {
         if !window.isCrossSpace { cooperativeActivate(app) }
 
         let appAX = AXUIElementCreateApplication(window.pid)
+        let listInterval = Perf.begin("AX window list")
         let axWindows = AXHelpers.windowList(of: appAX)
+        if let listInterval { Perf.signposter.endInterval("AX window list", listInterval, "\(axWindows.count) windows") }
         var raised = false
-        if let target = bestMatch(for: window, in: axWindows) {
+        let matchInterval = Perf.begin("Best match")
+        let match = bestMatch(for: window, in: axWindows)
+        if let matchInterval { Perf.signposter.endInterval("Best match", matchInterval, "found \(match != nil)") }
+        if let target = match {
+            let raiseInterval = Perf.begin("Raise")
             raised = raise(target, in: appAX)
+            if let raiseInterval { Perf.signposter.endInterval("Raise", raiseInterval, "raised \(raised)") }
             if AXHelpers.windowID(of: target) == window.id { recheck(target, in: appAX, for: window) }
         }
         // No usable element (Chromium hiding off-Space windows + cold cache, or
         // a stale cached handle): let the app focus it via its own Window menu.
         if !raised && window.isCrossSpace {
+            let menuInterval = Perf.begin("Window menu")
             focusViaWindowMenu(window)
+            Perf.end("Window menu", menuInterval)
         }
 
         cooperativeActivate(app)
@@ -79,6 +88,8 @@ enum WindowFocuser {
     private static func recheck(_ target: AXUIElement, in appAX: AXUIElement, for window: WindowInfo) {
         let gen = focusGen
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+            let interval = Perf.begin("Recheck")
+            defer { Perf.end("Recheck", interval) }
             guard gen == focusGen,
                   NSWorkspace.shared.frontmostApplication?.processIdentifier == window.pid else { return }
             let focused = AXHelpers.attribute(kAXFocusedWindowAttribute, of: appAX).flatMap { AXHelpers.windowID(of: $0 as! AXUIElement) }
@@ -176,6 +187,8 @@ enum AXHelpers {
     /// never a sibling. False without acting when its element doesn't resolve.
     @discardableResult
     static func press(_ button: String, of window: WindowInfo) -> Bool {
+        let interval = Perf.begin("Press")
+        defer { Perf.end("Press", interval) }
         guard let target = element(for: window, in: windowList(of: AXUIElementCreateApplication(window.pid))),
               let btn = attribute(button, of: target) else { return false }
         return AXUIElementPerformAction(btn as! AXUIElement, kAXPressAction as CFString) == .success

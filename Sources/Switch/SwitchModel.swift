@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 @MainActor
@@ -38,6 +39,13 @@ final class SwitchModel: ObservableObject {
     private var quitPIDs: Set<pid_t> = []
     private var thumbnailTask: Task<Void, Never>?
     var pointerWindowID: CGWindowID?
+    /// Uptime at the last arm, for the perf log's first list and first thumbnail lines.
+    private var armStartedAt: UInt64 = 0
+    private var firstListLogged = true
+    private var firstThumbnailLogged = true
+    #if DEBUG
+    private var changeCounter: AnyCancellable?
+    #endif
 
     #if DEBUG
     init() {
@@ -56,10 +64,32 @@ final class SwitchModel: ObservableObject {
             assert(SwitcherWindow.mostOverlap(cgRect: rect, frames: frames) == screen, "\(rect) should be on screen \(screen)")
         }
         assert(SwitcherWindow.mostOverlap(cgRect: CGRect(x: 900, y: 900, width: 5, height: 5), frames: frames) == nil)
+        // One event per change, so a trace counts the view passes between arm and first frame.
+        changeCounter = objectWillChange.sink { _ in Perf.event("Model change") }
     }
     #endif
 
+    private func logFirstList(cached: Bool) {
+        guard !firstListLogged else { return }
+        firstListLogged = true
+        Perf.log.info("first list \(Perf.ms(since: self.armStartedAt), privacy: .public) ms after arm, \(self.windows.count, privacy: .public) windows, cached \(cached, privacy: .public)")
+    }
+
+    private func logFirstThumbnail() {
+        guard !firstThumbnailLogged else { return }
+        firstThumbnailLogged = true
+        let ms = Perf.ms(since: armStartedAt)
+        Perf.log.info("first thumbnail \(ms, privacy: .public) ms after arm")
+        if Perf.on { Perf.signposter.emitEvent("First thumbnail", "\(ms) ms after arm") }
+    }
+
     private func refilter() {
+        let interval = Perf.begin("Refilter")
+        defer {
+            if let interval {
+                Perf.signposter.endInterval("Refilter", interval, "\(self.windows.count) windows, filter \(self.filterText.count) characters, \(self.filteredWindows.count) shown")
+            }
+        }
         let q = Self.norm(filterText)
         guard !q.isEmpty else { filteredWindows = windows; return }
         let scored: [(WindowInfo, Bool, Int)] = windows.compactMap { w in
@@ -119,6 +149,10 @@ final class SwitchModel: ObservableObject {
     }
 
     func arm(_ style: HotkeyManager.ArmStyle) {
+        let interval = Perf.begin("Arm")
+        armStartedAt = Perf.now()
+        firstListLogged = false
+        firstThumbnailLogged = false
         armGeneration &+= 1
         let gen = armGeneration
         self.mode = style.mode
@@ -136,14 +170,20 @@ final class SwitchModel: ObservableObject {
         armSelfHadKeyWindow = NSApp.keyWindow != nil
         if let snap = WindowStore.shared.current {
             apply(snapshot: snap, initial: true)
+            logFirstList(cached: true)
         } else {
             windows = []
             selected = 0
         }
+        if let interval { Perf.signposter.endInterval("Arm", interval, "\(self.windows.count) windows") }
         visible = true
         WindowStore.shared.refresh { [weak self] snap in
             guard let self, self.armGeneration == gen, self.visible else { return }
             self.apply(snapshot: snap, initial: self.windows.isEmpty)
+            if Perf.on {
+                Perf.signposter.emitEvent("Fresh list", "\(Perf.ms(since: self.armStartedAt)) ms after arm, \(self.windows.count) windows")
+            }
+            self.logFirstList(cached: false)
         }
         startRefreshTimer()
         guard SwitchPreferences.shared.showDockBadges else { dockBadges = [:]; return }
@@ -157,6 +197,7 @@ final class SwitchModel: ObservableObject {
     }
 
     private func apply(snapshot: WindowStore.Snapshot, initial: Bool) {
+        let interval = Perf.begin("Apply")
         let previousSelectedID = initial ? nil : selectedWindow?.id
         zOrder = Dictionary(snapshot.windows.allWindows.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
 
@@ -221,6 +262,7 @@ final class SwitchModel: ObservableObject {
             guard !initial, armGeneration == gen, visible else { return }
             await fetchThumbnails(for: thumbTargets, force: true, batch: true)
         }
+        if let interval { Perf.signposter.endInterval("Apply", interval, "\(final.count) windows, initial \(initial), changed \(changed)") }
     }
 
     // FocusTracker keeps WindowMRU current across all focus events (Switch-driven
@@ -370,7 +412,12 @@ final class SwitchModel: ObservableObject {
                 guard SwitchPreferences.shared.showThumbnails else { return }
                 let ws = self.windows.filter { !$0.isWindowless }
                 guard !ws.isEmpty, self.visible else { return }
+                let interval = Perf.begin("Refresh round")
                 await self.fetchThumbnails(for: ws, force: self.mode != .spaces, batch: true)
+                // Over 1.5s overlaps the next round; visible false means it outlived the picker.
+                if let interval {
+                    Perf.signposter.endInterval("Refresh round", interval, "\(ws.count) windows, visible \(self.visible)")
+                }
             }
         }
     }
@@ -584,7 +631,10 @@ final class SwitchModel: ObservableObject {
         await withTaskGroup(of: (CGWindowID, NSImage?).self) { group in
             for w in windows {
                 group.addTask {
+                    // Includes the wait for the snapshotter actor, which "Snapshot" leaves out.
+                    let interval = Perf.begin("Thumbnail")
                     let img = await WindowSnapshotter.shared.snapshot(for: w.id, force: force)
+                    Perf.end("Thumbnail", interval)
                     return (w.id, img)
                 }
             }
@@ -592,12 +642,16 @@ final class SwitchModel: ObservableObject {
                 guard !Task.isCancelled else { return }
                 if let img {
                     if batch { collected[id] = img }
-                    else if visible, thumbnails[id] !== img { thumbnails[id] = img }
+                    else if visible, thumbnails[id] !== img {
+                        thumbnails[id] = img
+                        logFirstThumbnail()
+                    }
                 }
             }
         }
         if batch, !collected.isEmpty, visible, !Task.isCancelled {
             thumbnails.merge(collected) { _, new in new }
+            logFirstThumbnail()
         }
     }
 }

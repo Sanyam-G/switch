@@ -30,7 +30,12 @@ actor WindowSnapshotter {
     }
 
     func snapshot(for id: CGWindowID, force: Bool = false) async -> NSImage? {
-        if !force, let img = cache[id] { return img }
+        let interval = Perf.begin("Snapshot")
+        var outcome = "skipped"
+        defer {
+            if let interval { Perf.signposter.endInterval("Snapshot", interval, "\(outcome, privacy: .public), force \(force)") }
+        }
+        if !force, let img = cache[id] { outcome = "hit"; return img }
         // Services start without Screen Recording now (#198); skip captures that would come back blank.
         guard CGPreflightScreenCaptureAccess() else { return nil }
         if inFlight.contains(id) { return nil }
@@ -42,13 +47,16 @@ actor WindowSnapshotter {
 
         if let img = captureViaCG(id: id) {
             cache[id] = img
+            outcome = "cg"
             return img
         }
 
         if let img = await captureViaSCK(id: id) {
             cache[id] = img
+            outcome = "sck"
             return img
         }
+        outcome = "failed"
         return nil
     }
 
@@ -82,21 +90,34 @@ actor WindowSnapshotter {
 
     private nonisolated func captureViaCG(id: CGWindowID) -> NSImage? {
         // CGWindowListCreateImage is deprecated in 14+ but the only path for off-Space windows.
+        let interval = Perf.begin("CG capture")
+        var source = (w: 0, h: 0), output = (w: 0, h: 0)
+        defer {
+            if let interval {
+                Perf.signposter.endInterval("CG capture", interval, "\(source.w)x\(source.h) px to \(output.w)x\(output.h) px")
+            }
+        }
         let opts: CGWindowImageOption = [.boundsIgnoreFraming, .nominalResolution]
         guard let cg = CGWindowListCreateImage(.null, .optionIncludingWindow, id, opts) else {
             return nil
         }
+        source = (cg.width, cg.height)
         guard cg.width > 0, cg.height > 0 else { return nil }
         let scale = Self.thumbScale(CGSize(width: cg.width, height: cg.height))
         let w = max(1, Int(CGFloat(cg.width) * scale)), h = max(1, Int(CGFloat(cg.height) * scale))
         guard scale < 1, let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
                                              space: CGColorSpaceCreateDeviceRGB(),
                                              bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue) else {
+            output = source
             return NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
         }
+        let resample = Perf.begin("Resample")
         ctx.interpolationQuality = .high
         ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
-        guard let small = ctx.makeImage() else { return nil }
+        let made = ctx.makeImage()
+        Perf.end("Resample", resample)
+        guard let small = made else { return nil }
+        output = (w, h)
         return NSImage(cgImage: small, size: NSSize(width: w, height: h))
     }
 
