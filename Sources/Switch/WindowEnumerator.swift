@@ -94,6 +94,9 @@ enum WindowEnumerator {
         let activeSpace: [WindowInfo]
         let crossSpace: [WindowInfo]
         let spaceRepresentatives: [WindowInfo]
+        /// Every window the window server had in this sweep, listed or not, plus the AX-backed ones.
+        /// Purging AXWindowCache and WindowMRU by it saves a second full CGWindowList dump.
+        let liveIDs: Set<CGWindowID>
 
         var allWindows: [WindowInfo] { activeSpace + crossSpace }
         var allPIDs: Set<pid_t> { Set(allWindows.map(\.pid)) }
@@ -157,8 +160,9 @@ enum WindowEnumerator {
     static func fullSnapshot() -> FullSnapshot {
         let sweep = Sweep()
         let cgLists = Perf.begin("CG lists")
-        let rawOnScreen = enumerate(option: [.optionOnScreenOnly, .excludeDesktopElements], sweep)
-        let rawEverything = enumerate(option: [.optionAll, .excludeDesktopElements], sweep)
+        // Two calls: .optionAll is not in z-order, and the on-screen list is small next to it.
+        let rawOnScreen = enumerate(option: [.optionOnScreenOnly, .excludeDesktopElements], sweep).listed
+        let (rawEverything, everyID) = enumerate(option: [.optionAll, .excludeDesktopElements], sweep)
         if let cgLists {
             Perf.signposter.endInterval("CG lists", cgLists, "\(rawOnScreen.count) on screen, \(rawEverything.count) in all")
         }
@@ -214,7 +218,13 @@ enum WindowEnumerator {
         )
         let cross = titledAll.filter { !activeIDs.contains($0.id) }
         let reps = spaceRepresentatives(from: titledAll, metadata: metadata)
-        return FullSnapshot(activeSpace: titledActive.filter { !fullscreenDupes.contains($0.id) }, crossSpace: cross, spaceRepresentatives: reps)
+        return FullSnapshot(
+            activeSpace: titledActive.filter { !fullscreenDupes.contains($0.id) },
+            crossSpace: cross,
+            spaceRepresentatives: reps,
+            // AX-backed too: a window opened after the CG call has its element cached by now.
+            liveIDs: everyID.union(ax.axBacked)
+        )
     }
 
     // Apps set their badge on NSDockTile, and only the Dock's own AX tree exposes it (#92).
@@ -442,13 +452,16 @@ enum WindowEnumerator {
         return (labels, order, currentSpaces)
     }
 
-    private static func enumerate(option: CGWindowListOption, _ sweep: Sweep) -> [WindowInfo] {
+    /// The windows Switch can list, and the id of every window in the CG list.
+    private static func enumerate(option: CGWindowListOption, _ sweep: Sweep) -> (listed: [WindowInfo], all: Set<CGWindowID>) {
         guard let raw = CGWindowListCopyWindowInfo(option, kCGNullWindowID) as? [[String: Any]] else {
-            return []
+            return ([], [])
         }
         var out: [WindowInfo] = []
         var seenIDs: Set<CGWindowID> = []
+        var all: Set<CGWindowID> = []
         for d in raw {
+            if let id = d[kCGWindowNumber as String] as? CGWindowID { all.insert(id) }
             let appName = d[kCGWindowOwnerName as String] as? String ?? ""
             guard let layer = d[kCGWindowLayer as String] as? Int, layer == 0 else { continue }
             guard let alpha = d[kCGWindowAlpha as String] as? Double else { continue }
@@ -481,6 +494,6 @@ enum WindowEnumerator {
                 isHosted: host != nil
             ))
         }
-        return out
+        return (out, all)
     }
 }

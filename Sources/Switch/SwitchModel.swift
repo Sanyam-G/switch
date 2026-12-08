@@ -413,9 +413,11 @@ final class SwitchModel: ObservableObject {
         WindowStore.shared.refresh { snap in
             let ws = snap.windows.allWindows
             let liveIDs = Set(ws.map { $0.id })
-            // By the live CG list, not the snapshot: a window one sweep skips keeps its MRU place.
+            // By the sweep's whole CG list, not its listed windows: a window one sweep skips keeps its MRU place.
+            let live = snap.windows.liveIDs
             Task.detached(priority: .utility) {
-                WindowMRU.purge(keeping: AXWindowCache.purgeDead(), since: started)
+                AXWindowCache.purge(keeping: live)
+                WindowMRU.purge(keeping: live, since: started)
             }
             guard SwitchPreferences.shared.showThumbnails else { return }
             Task {
