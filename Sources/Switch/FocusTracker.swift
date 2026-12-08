@@ -22,6 +22,10 @@ final class FocusTracker {
     private var runLoop: CFRunLoop?
     /// Work handed over before the thread's run loop existed, run in order once it does.
     private var pending: [() -> Void] = []
+    private var eventTokens: [NSObjectProtocol] = []
+    /// Main thread, after a window opens, an app launches, quits, hides or unhides, or the Space changes.
+    /// Set before start().
+    var onWindowEvent: (() -> Void)?
 
     func start() {
         startThread()
@@ -37,6 +41,7 @@ final class FocusTracker {
             guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
             let pid = app.processIdentifier, policy = app.activationPolicy
             self?.perform { self?.attach(pid, policy: policy) }
+            self?.onWindowEvent?()
         }
         terminateToken = nc.addObserver(
             forName: NSWorkspace.didTerminateApplicationNotification,
@@ -45,6 +50,7 @@ final class FocusTracker {
             guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
             let pid = app.processIdentifier
             self?.perform { self?.detach(pid) }
+            self?.onWindowEvent?()
         }
         activateToken = nc.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification,
@@ -60,6 +66,17 @@ final class FocusTracker {
                 self?.touchFocused(of: pid, at: at)
             }
         }
+        for name in [NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.didHideApplicationNotification,
+                     NSWorkspace.didUnhideApplicationNotification] {
+            eventTokens.append(nc.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                self?.onWindowEvent?()
+            })
+        }
+    }
+
+    /// Tracker thread, from the window-created observer.
+    fileprivate func windowCreated() {
+        DispatchQueue.main.async { [weak self] in self?.onWindowEvent?() }
     }
 
     private func startThread() {
@@ -111,6 +128,8 @@ final class FocusTracker {
         }
         // Not stored on failure, so the next activation tries again.
         guard added.contains(where: { $0 == .success || $0 == .notificationAlreadyRegistered }) else { return }
+        // The tracker lives as long as the app, so its observers never outlive it.
+        AXObserverAddNotification(observer, appAX, kAXWindowCreatedNotification as CFString, Unmanaged.passUnretained(self).toOpaque())
         CFRunLoopAddSource(CFRunLoopGetCurrent(), AXObserverGetRunLoopSource(observer), .defaultMode)
         observersByPID[pid] = observer
     }
@@ -137,7 +156,11 @@ final class FocusTracker {
     }
 }
 
-private let focusObserverCallback: AXObserverCallback = { _, element, _, _ in
+private let focusObserverCallback: AXObserverCallback = { _, element, notification, refcon in
+    if notification as String == kAXWindowCreatedNotification {
+        if let refcon { Unmanaged<FocusTracker>.fromOpaque(refcon).takeUnretainedValue().windowCreated() }
+        return
+    }
     let interval = Perf.begin("Focus callback")
     defer {
         if let interval { Perf.signposter.endInterval("Focus callback", interval, "main \(pthread_main_np() != 0)") }

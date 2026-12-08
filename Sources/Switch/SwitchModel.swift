@@ -408,6 +408,21 @@ final class SwitchModel: ObservableObject {
         }
     }
 
+    private var eventRefreshPending = false
+
+    /// After a window or Space event, so the next arm's first list is current instead of up to 3s old.
+    /// The first event of a burst schedules one sweep, which lets a Space transition settle; later ones join it.
+    /// WindowStore never runs two sweeps at once. While the picker is open its own refresh covers this.
+    func refreshSoon() {
+        guard !visible, !eventRefreshPending else { return }
+        eventRefreshPending = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+            guard let self else { return }
+            self.eventRefreshPending = false
+            if !self.visible { WindowStore.shared.refresh() }
+        }
+    }
+
     private func prewarmCache() {
         let started = Date()
         WindowStore.shared.refresh { snap in

@@ -109,7 +109,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.window = window
         self.statusBar = StatusBarController()
         self.onboardingModel = OnboardingModel()
-        self.focusTracker = FocusTracker()
+        let focusTracker = FocusTracker()
+        focusTracker.onWindowEvent = { [weak model] in
+            MainActor.assumeIsolated { model?.refreshSoon() }
+        }
+        self.focusTracker = focusTracker
 
         NotificationCenter.default.addObserver(
             self, selector: #selector(handleCheckForUpdates),
