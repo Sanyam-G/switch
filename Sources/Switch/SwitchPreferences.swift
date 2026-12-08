@@ -25,10 +25,7 @@ final class SwitchPreferences: ObservableObject {
     nonisolated static let defaultPickerActivationDelay = 130.0
     nonisolated static let compactThumbnailHeight = 72.0
 
-    // For the event tap and panel sizing, which read defaults directly instead of this main-actor state.
-    nonisolated static var storedShowThumbnails: Bool { UserDefaults.standard.read(showThumbnailsKey, default: true) }
-    nonisolated static var storedShowHintStrip: Bool { UserDefaults.standard.read(showHintStripKey, default: true) }
-    nonisolated static var storedVerticalShowPreview: Bool { UserDefaults.standard.read(verticalShowPreviewKey, default: true) }
+    // For the event tap, which can't read this main-actor state.
     nonisolated static var storedActivationDelay: Double { UserDefaults.standard.read(pickerActivationDelayKey, default: defaultPickerActivationDelay) }
 
     /// Home row beats Vim, and either one turns off type to filter.
@@ -389,13 +386,13 @@ final class SwitchPreferences: ObservableObject {
         includeWindowlessApps = UserDefaults.standard.bool(forKey: SwitchPreferences.includeWindowlessKey)
         hideWindowlessFinder = UserDefaults.standard.bool(forKey: SwitchPreferences.hideWindowlessFinderKey)
         hideMenuBarIcon = UserDefaults.standard.bool(forKey: SwitchPreferences.hideMenuBarIconKey)
-        showThumbnails = Self.storedShowThumbnails
+        showThumbnails = UserDefaults.standard.read(SwitchPreferences.showThumbnailsKey, default: true)
         showStoplights = (UserDefaults.standard.object(forKey: SwitchPreferences.showStoplightsKey) as? Bool) ?? true
         showQuitButton = UserDefaults.standard.bool(forKey: SwitchPreferences.showQuitButtonKey)
         verticalShowStoplights = (UserDefaults.standard.object(forKey: SwitchPreferences.verticalShowStoplightsKey) as? Bool) ?? true
-        verticalShowPreview = Self.storedVerticalShowPreview
+        verticalShowPreview = UserDefaults.standard.read(SwitchPreferences.verticalShowPreviewKey, default: true)
         verticalShowHeader = (UserDefaults.standard.object(forKey: SwitchPreferences.verticalShowHeaderKey) as? Bool) ?? true
-        showHintStrip = Self.storedShowHintStrip
+        showHintStrip = UserDefaults.standard.read(SwitchPreferences.showHintStripKey, default: true)
         showWindowCount = (UserDefaults.standard.object(forKey: SwitchPreferences.showWindowCountKey) as? Bool) ?? true
         showDockBadges = UserDefaults.standard.read(SwitchPreferences.showDockBadgesKey, default: true)
         currentDisplayOnly = UserDefaults.standard.bool(forKey: SwitchPreferences.currentDisplayOnlyKey)

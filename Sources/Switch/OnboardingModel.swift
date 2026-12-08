@@ -14,8 +14,8 @@ final class OnboardingModel: ObservableObject {
     var allGranted: Bool { accessibility && (!requiresScreenCapture || screenCapture) }
 
     /// Live check of the same rule, for callers outside the onboarding UI.
-    nonisolated static var requiredGranted: Bool {
-        AXIsProcessTrusted() && (!SwitchPreferences.storedShowThumbnails || CGPreflightScreenCaptureAccess())
+    static var requiredGranted: Bool {
+        AXIsProcessTrusted() && (!SwitchPreferences.shared.showThumbnails || CGPreflightScreenCaptureAccess())
     }
 
     func startPolling() {
