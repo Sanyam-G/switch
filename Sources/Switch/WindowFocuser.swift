@@ -46,18 +46,28 @@ enum WindowFocuser {
         if !window.isCrossSpace { cooperativeActivate(app) }
 
         let appAX = AXUIElementCreateApplication(window.pid)
-        let listInterval = Perf.begin("AX window list")
-        let axWindows = AXHelpers.windowList(of: appAX)
-        if let listInterval { Perf.signposter.endInterval("AX window list", listInterval, "\(axWindows.count) windows") }
         var raised = false
-        let matchInterval = Perf.begin("Best match")
-        let match = bestMatch(for: window, in: axWindows)
-        if let matchInterval { Perf.signposter.endInterval("Best match", matchInterval, "found \(match != nil)") }
-        if let target = match {
+        // The sweep cached this window's own element. If it still answers with this id and raises,
+        // the app's window list and the id lookups over it aren't needed. Otherwise the full path runs.
+        if let cached = AXHelpers.cachedElement(for: window) {
             let raiseInterval = Perf.begin("Raise")
-            raised = raise(target, in: appAX)
-            if let raiseInterval { Perf.signposter.endInterval("Raise", raiseInterval, "raised \(raised)") }
-            if AXHelpers.windowID(of: target) == window.id { recheck(target, in: appAX, for: window) }
+            raised = raise(cached, in: appAX)
+            if let raiseInterval { Perf.signposter.endInterval("Raise", raiseInterval, "cached, raised \(raised)") }
+            if raised { recheck(cached, in: appAX, for: window) }
+        }
+        if !raised {
+            let listInterval = Perf.begin("AX window list")
+            let axWindows = AXHelpers.windowList(of: appAX)
+            if let listInterval { Perf.signposter.endInterval("AX window list", listInterval, "\(axWindows.count) windows") }
+            let matchInterval = Perf.begin("Best match")
+            let match = bestMatch(for: window, in: axWindows)
+            if let matchInterval { Perf.signposter.endInterval("Best match", matchInterval, "found \(match != nil)") }
+            if let target = match {
+                let raiseInterval = Perf.begin("Raise")
+                raised = raise(target, in: appAX)
+                if let raiseInterval { Perf.signposter.endInterval("Raise", raiseInterval, "raised \(raised)") }
+                if AXHelpers.windowID(of: target) == window.id { recheck(target, in: appAX, for: window) }
+            }
         }
         // No usable element (Chromium hiding off-Space windows + cold cache, or
         // a stale cached handle): let the app focus it via its own Window menu.
@@ -189,6 +199,9 @@ enum AXHelpers {
     static func press(_ button: String, of window: WindowInfo) -> Bool {
         let interval = Perf.begin("Press")
         defer { Perf.end("Press", interval) }
+        if let cached = cachedElement(for: window), let btn = attribute(button, of: cached) {
+            return AXUIElementPerformAction(btn as! AXUIElement, kAXPressAction as CFString) == .success
+        }
         guard let target = element(for: window, in: windowList(of: AXUIElementCreateApplication(window.pid))),
               let btn = attribute(button, of: target) else { return false }
         return AXUIElementPerformAction(btn as! AXUIElement, kAXPressAction as CFString) == .success
@@ -197,6 +210,13 @@ enum AXHelpers {
     static func windowID(of element: AXUIElement) -> CGWindowID? {
         var id: CGWindowID = 0
         return _AXUIElementGetWindow(element, &id) == .success && id != 0 ? id : nil
+    }
+
+    /// The element the sweep cached for this window, only while it still reports this window's id.
+    /// Nil for a destroyed window, a stale handle or one that answers for another window.
+    static func cachedElement(for window: WindowInfo) -> AXUIElement? {
+        guard let cached = AXWindowCache.element(for: window.id), windowID(of: cached) == window.id else { return nil }
+        return cached
     }
 
     /// This exact window's element, never a sibling: the live list, then
