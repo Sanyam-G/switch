@@ -71,7 +71,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hotkey.onCancel = cancelAndDismiss
         model.cancelAndDismiss = cancelAndDismiss
         hotkey.onCloseSelected = { present(); model.closeSelected() }
-        hotkey.onCloseSelectedApp = { present(); model.closeSelectedApp() }
+        hotkey.onQuitSelected = { present(); model.quitSelected() }
         hotkey.onHideSelected = { present(); model.hideSelected() }
         hotkey.onNavigate = { present(); model.navigate(direction: $0) }
         hotkey.onPickIndex = { present(); model.pickIndex($0) }

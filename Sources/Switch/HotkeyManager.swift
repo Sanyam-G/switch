@@ -43,7 +43,7 @@ final class HotkeyManager {
     var onCommit: ((Bool) -> Void)?
     var onCancel: (() -> Void)?
     var onCloseSelected: (() -> Void)?
-    var onCloseSelectedApp: (() -> Void)?
+    var onQuitSelected: (() -> Void)?
     var onHideSelected: (() -> Void)?
     var onNavigate: ((Direction) -> Void)?
     var onPickIndex: ((Int) -> Void)?
@@ -432,7 +432,7 @@ final class HotkeyManager {
                     return nil
                 }
                 if actionModifierMatches && key == "q" {
-                    onMain { $0.onCloseSelectedApp?() }
+                    onMain { $0.onQuitSelected?() }
                     return nil
                 }
                 // Vim's H moves left, so ⌘H needs Shift there (#171 left H out of home row keys for the same reason).

@@ -557,13 +557,15 @@ final class SwitchModel: ObservableObject {
         selected = index
     }
 
-    func closeSelectedApp() {
-        if let target = selectedWindow { quit(target) }
-    }
+    func quitSelected() { selectedWindow.map(quit) }
 
     func quit(_ target: WindowInfo) {
         guard mode != .spaces else { return }
-        AppCloser.close(target)
+        let app = NSRunningApplication(processIdentifier: target.pid)
+        // A Steam row quits Steam, not the helper that owns its windows (#206).
+        let host = app?.bundleIdentifier == target.bundleID ? nil
+            : target.bundleID.flatMap { NSRunningApplication.runningApplications(withBundleIdentifier: $0).first }
+        (host ?? app)?.terminate()
         quitPIDs.insert(target.pid)
         removeFromPicker { $0.pid == target.pid }
     }
