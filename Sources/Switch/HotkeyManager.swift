@@ -243,12 +243,12 @@ final class HotkeyManager {
 
     /// Hotkeys go to pass-through apps (VMs, remote desktops) instead of arming the picker.
     /// Once armed, keep handling them so cycling onto such an app doesn't drop the picker.
-    private func shouldPassThrough() -> Bool {
+    private func shouldPassThrough(armed: Bool) -> Bool {
+        guard !armed else { return false }
         stateLock.lock()
         let bid = frontmostBundleID
-        let isArmed = armedBinding != nil
         stateLock.unlock()
-        guard !isArmed, let bid else { return false }
+        guard let bid else { return false }
         let apps = UserDefaults.standard.stringArray(forKey: SwitchPreferences.passthroughAppsKey) ?? []
         return apps.contains(bid)
     }
@@ -356,6 +356,7 @@ final class HotkeyManager {
             let undoShiftStep = shiftTapPending && !shiftRepeating
             shiftTapPending = false
             shiftGen &+= 1
+            let activeBinding = armedBinding, sticky = armedSticky
             stateLock.unlock()
             if undoShiftStep {
                 onMain { $0.onShiftStep?(true) }
@@ -364,10 +365,7 @@ final class HotkeyManager {
             // Ahead of the hotkey match: a key can carry a modifier that isn't down, so plain Tab
             // advances and every key is swallowed (#211). The session state is read now, not when
             // the key was made, so a lagging tap sees a release still queued; recheck shortly instead.
-            stateLock.lock()
-            let heldBinding = armedSticky ? nil : armedBinding
-            stateLock.unlock()
-            if let heldBinding, kc != Self.kcEscape, kc != Self.kcReturn, kc != Self.kcKeypadEnter {
+            if !sticky, let heldBinding = activeBinding, kc != Self.kcEscape, kc != Self.kcReturn, kc != Self.kcKeypadEnter {
                 if !heldBinding.modifiersHeld(flags) {
                     clearArmed()
                     onMain { $0.onCommit?(false) }
@@ -382,13 +380,13 @@ final class HotkeyManager {
 
             if let stickyBinding = HotkeyConfig.shared[.stickyToggle],
                stickyBinding.matchesTrigger(keyCode: kc, flags: flags) {
-                if shouldPassThrough() { return Unmanaged.passUnretained(event) }
+                if shouldPassThrough(armed: activeBinding != nil) { return Unmanaged.passUnretained(event) }
                 onMain { $0.onStickyToggle?() }
                 return nil
             }
 
             // Ahead of armSlots so a ⌘` binding steps back once armed; key code like the system ⌘` (#177).
-            if cmd && kc == Self.kcBacktick && isArmed
+            if cmd && kc == Self.kcBacktick && activeBinding != nil
                 && UserDefaults.standard.bool(forKey: SwitchPreferences.backtickReversesKey) {
                 stateLock.lock()
                 advanced = true
@@ -400,17 +398,12 @@ final class HotkeyManager {
             for (slot, style) in Self.armSlots {
                 guard let binding = HotkeyConfig.shared[slot],
                       binding.matchesTrigger(keyCode: kc, flags: flags) else { continue }
-                if shouldPassThrough() { return Unmanaged.passUnretained(event) }
+                if shouldPassThrough(armed: activeBinding != nil) { return Unmanaged.passUnretained(event) }
                 armOrAdvance(style, binding: binding, shift: shift, isRepeat: isRepeat)
                 return nil
             }
 
-            stateLock.lock()
-            let activeBinding = armedBinding
-            let sticky = armedSticky
-            stateLock.unlock()
-
-            if activeBinding != nil {
+            if let activeBinding {
                 stateLock.lock()
                 keysWhileArmed += 1
                 stateLock.unlock()
@@ -418,7 +411,7 @@ final class HotkeyManager {
                 let (homeRow, vimNavigation, typeToFilter) = SwitchPreferences.storedInputModes()
                 // ⌃⌘Q (Lock Screen) isn't ⌘Q: no primary modifiers beyond ⌘ and the binding's own.
                 let extraModifiers = flags.intersection(.primaryModifiers)
-                    .subtracting((activeBinding?.cgFlags ?? []).union(.maskCommand))
+                    .subtracting(activeBinding.cgFlags.union(.maskCommand))
                 let actionModifierMatches = cmd && extraModifiers.isEmpty && (sticky || !typeToFilter || shift)
                 if kc == Self.kcEscape {
                     clearArmed()
@@ -447,7 +440,7 @@ final class HotkeyManager {
                     onMain { $0.onHideSelected?() }
                     return nil
                 }
-                if key == "," && (cmd || activeBinding?.modifiersHeld(flags) == true) {
+                if key == "," && (cmd || activeBinding.modifiersHeld(flags)) {
                     clearArmed()
                     onMain { $0.onCancel?(); $0.onOpenSettings?() }
                     return nil
