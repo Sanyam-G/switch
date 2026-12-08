@@ -148,13 +148,13 @@ enum HotkeyValidator {
     ]
 
     /// Returns nil if the combo is allowed; otherwise a short human reason.
-    static func reject(keyCode: UInt16, flags: CGEventFlags) -> String? {
+    static func reject(_ b: HotkeyBinding) -> String? {
         // Shift never takes part in matching, so ⌘⇧Z would fire on (and swallow) plain ⌘Z.
-        let cleaned = flags.intersection(.primaryModifiers)
+        let cleaned = b.cgFlags.intersection(.primaryModifiers)
         if cleaned.isEmpty {
             return "Needs at least one modifier (⌘, ⌥, or ⌃)."
         }
-        for (rk, rf) in reserved where rk == keyCode && rf == cleaned {
+        for (rk, rf) in reserved where rk == b.keyCode && rf == cleaned {
             return "That combo is reserved by macOS or common apps."
         }
         return nil

@@ -8,6 +8,7 @@ final class SettingsModel: ObservableObject {
     @Published var launchAtLogin: Bool = false
     @Published var autoUpdateCheck: Bool = true
     @Published var bindings: [HotkeyConfig.Slot: HotkeyBinding] = [:]
+    @Published private(set) var rejectMessage: String?
 
     init() { refresh() }
 
@@ -42,12 +43,21 @@ final class SettingsModel: ObservableObject {
         autoUpdateCheck = enabled
     }
 
-    func update(_ slot: HotkeyConfig.Slot, _ b: HotkeyBinding?) {
+    /// Saves the binding, or clears the slot when nil. A refused binding sets rejectMessage and returns false.
+    @discardableResult
+    func apply(_ b: HotkeyBinding?, to slot: HotkeyConfig.Slot) -> Bool {
+        rejectMessage = b.flatMap { b in
+            HotkeyValidator.reject(b)
+                ?? (bindings.contains { $0.key != slot && $0.value.conflicts(with: b) } ? "That shortcut is already assigned." : nil)
+        }
+        guard rejectMessage == nil else { return false }
         HotkeyConfig.shared[slot] = b
         bindings[slot] = b
+        return true
     }
 
     func resetHotkeys() {
+        rejectMessage = nil
         HotkeyConfig.shared.resetToDefaults()
         refresh()
     }

@@ -19,7 +19,6 @@ struct SettingsRowBackground: View {
 struct SettingsView: View {
     @StateObject private var model = SettingsModel()
     @ObservedObject private var prefs = SwitchPreferences.shared
-    @State private var rejectMessage: String?
     @State private var tab: SettingsTab = .general
     @State private var draggedApp: String?
     @State private var openWindows: [WindowInfo] = []
@@ -92,7 +91,7 @@ struct SettingsView: View {
                                   detail: "All windows on the picker's display only, whatever the display setting.")
                         hotkeyRow("Sticky toggle", rows: [("Primary", .stickyToggle)],
                                   detail: "Turns sticky mode on or off for the main hotkeys.")
-                        if let msg = rejectMessage {
+                        if let msg = model.rejectMessage {
                             Text(msg)
                                 .font(.system(size: 11))
                                 .foregroundStyle(.red)
@@ -102,10 +101,7 @@ struct SettingsView: View {
                                 .font(.system(size: 11))
                                 .foregroundStyle(.secondary)
                             Spacer()
-                            Button("Reset") {
-                                rejectMessage = nil
-                                model.resetHotkeys()
-                            }
+                            Button("Reset") { model.resetHotkeys() }
                             .controlSize(.small)
                         }
                         .padding(.top, 4)
@@ -795,15 +791,14 @@ struct SettingsView: View {
                 .foregroundStyle(.secondary)
                 .frame(width: 76, alignment: .leading)
             KeyRecorderField(
-                initialBinding: model.bindings[slot] ?? HotkeyBinding(keyCode: 0, modifiersRaw: 0),
-                onCapture: { applyHotkey($0, to: slot) },
+                binding: model.bindings[slot],
+                onCapture: { model.apply($0, to: slot) },
                 accent: prefs.accent.color,
-                placeholder: "Not set",
                 accessibilityName: "\(row) \(label) shortcut"
             )
             .frame(width: 150, height: 28)
             if model.bindings[slot] != nil {
-                Button { applyHotkey(nil, to: slot) } label: {
+                Button { model.apply(nil, to: slot) } label: {
                     Image(systemName: "xmark.circle.fill")
                         .foregroundStyle(.secondary)
                 }
@@ -833,26 +828,6 @@ struct SettingsView: View {
         .help(choice.label)
         .accessibilityLabel(choice.label)
         .accessibilityAddTraits(active ? .isSelected : [])
-    }
-
-    @discardableResult
-    private func applyHotkey(_ b: HotkeyBinding?, to slot: HotkeyConfig.Slot) -> Bool {
-        guard let b else {
-            rejectMessage = nil
-            model.update(slot, nil)
-            return true
-        }
-        if let msg = HotkeyValidator.reject(keyCode: b.keyCode, flags: b.cgFlags) {
-            rejectMessage = msg
-            return false
-        }
-        if model.bindings.contains(where: { $0.key != slot && $0.value.conflicts(with: b) }) {
-            rejectMessage = "That shortcut is already assigned."
-            return false
-        }
-        rejectMessage = nil
-        model.update(slot, b)
-        return true
     }
 }
 

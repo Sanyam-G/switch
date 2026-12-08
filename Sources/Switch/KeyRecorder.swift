@@ -3,30 +3,27 @@ import Carbon.HIToolbox
 import SwiftUI
 
 struct KeyRecorderField: NSViewRepresentable {
-    let initialBinding: HotkeyBinding
+    let binding: HotkeyBinding?
     /// Returns false when the binding is rejected, so the field keeps showing the saved one (#192).
     let onCapture: (HotkeyBinding) -> Bool
     var accent: Color
-    var placeholder: String
     var accessibilityName: String
 
     func makeNSView(context: Context) -> KeyRecorderNSView {
         let v = KeyRecorderNSView()
-        v.binding = initialBinding
+        v.binding = binding
         v.onCapture = onCapture
         v.accentNSColor = NSColor(accent)
-        v.placeholder = placeholder
         v.setAccessibilityLabel(accessibilityName)
         return v
     }
 
     func updateNSView(_ view: KeyRecorderNSView, context: Context) {
-        if view.binding != initialBinding {
-            view.binding = initialBinding
+        if view.binding != binding {
+            view.binding = binding
         }
         view.onCapture = onCapture
         view.accentNSColor = NSColor(accent)
-        view.placeholder = placeholder
     }
 }
 
@@ -38,14 +35,13 @@ extension Notification.Name {
 final class KeyRecorderNSView: NSView {
     var onCapture: ((HotkeyBinding) -> Bool)?
     var accentNSColor: NSColor = .controlAccentColor { didSet { redraw() } }
-    var placeholder: String = "—" { didSet { redraw() } }
     private let label = NSTextField(labelWithString: "")
     private var eventTap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
     private var resignToken: NSObjectProtocol?
     private var recording = false { didSet { redraw() } }
 
-    var binding: HotkeyBinding = .defaultAllWindows {
+    var binding: HotkeyBinding? {
         didSet { redraw() }
     }
 
@@ -186,12 +182,12 @@ final class KeyRecorderNSView: NSView {
             layer?.borderColor = accentNSColor.cgColor
             layer?.backgroundColor = accentNSColor.withAlphaComponent(0.10).cgColor
         } else {
-            if binding.keyCode == 0 && binding.modifiersRaw == 0 {
-                label.stringValue = placeholder
-                label.textColor = .tertiaryLabelColor
-            } else {
+            if let binding {
                 label.stringValue = binding.displayString
                 label.textColor = .labelColor
+            } else {
+                label.stringValue = "Not set"
+                label.textColor = .tertiaryLabelColor
             }
             layer?.borderColor = NSColor.separatorColor.cgColor
             layer?.backgroundColor = NSColor.controlBackgroundColor.withAlphaComponent(0.6).cgColor
