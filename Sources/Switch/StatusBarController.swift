@@ -15,7 +15,7 @@ final class StatusBarController {
     private func configure(_ item: NSStatusItem) {
         if let button = item.button {
             let img = NSImage(systemSymbolName: warning == nil ? "square.on.square" : "exclamationmark.triangle",
-                              accessibilityDescription: "Switch")
+                              accessibilityDescription: warning.map { "Switch: \($0)" } ?? "Switch")
             img?.isTemplate = true
             button.image = img
             button.toolTip = warning
@@ -30,6 +30,12 @@ final class StatusBarController {
             let note = NSMenuItem(title: warning, action: nil, keyEquivalent: "")
             note.isEnabled = false
             menu.addItem(note)
+            // Offer the pane the warning names; Secure Input is not fixed there.
+            if warning.contains("Accessibility") {
+                let open = NSMenuItem(title: "Open Accessibility settings…", action: #selector(openAccessibility), keyEquivalent: "")
+                open.target = self
+                menu.addItem(open)
+            }
         }
 
         menu.addItem(.separator())
@@ -37,6 +43,10 @@ final class StatusBarController {
         let about = NSMenuItem(title: "About Switch", action: #selector(openAbout), keyEquivalent: "")
         about.target = self
         menu.addItem(about)
+
+        let updates = NSMenuItem(title: "Check for updates…", action: #selector(checkForUpdates), keyEquivalent: "")
+        updates.target = self
+        menu.addItem(updates)
 
         let settings = NSMenuItem(title: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
         settings.target = self
@@ -72,4 +82,10 @@ final class StatusBarController {
     @objc private func openSettings() { UtilityWindow.settings.show() }
 
     @objc private func openAbout() { UtilityWindow.about.show() }
+
+    @objc private func checkForUpdates() {
+        NotificationCenter.default.post(name: .switchCheckForUpdates, object: nil)
+    }
+
+    @objc private func openAccessibility() { NSWorkspace.shared.open(OnboardingModel.accessibilitySettingsURL) }
 }

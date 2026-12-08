@@ -10,6 +10,8 @@ final class OnboardingModel: ObservableObject {
 
     private var timer: Timer?
 
+    static let accessibilitySettingsURL = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!
+
     var requiresScreenCapture: Bool { SwitchPreferences.shared.showThumbnails }
     var allGranted: Bool { accessibility && (!requiresScreenCapture || screenCapture) }
 
@@ -40,7 +42,7 @@ final class OnboardingModel: ObservableObject {
         // Trigger the prompt as well so a system pop-up appears the first time.
         let key = "AXTrustedCheckOptionPrompt" as CFString
         _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
-        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
+        NSWorkspace.shared.open(Self.accessibilitySettingsURL)
     }
 
     func openScreenCapture() {
