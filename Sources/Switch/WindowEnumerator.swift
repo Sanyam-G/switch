@@ -265,7 +265,8 @@ enum WindowEnumerator {
         return badges
     }
 
-    // AX-backed windows, minimized window IDs, and AX titles for the given processes; an orderedOut leftover appears in neither.
+    // AX-backed windows, minimized ids, AX titles for untitled CG windows, untitled companion panels (#204) and
+    // the subroles read, for the given processes; an orderedOut leftover appears in none.
     // Apps answer in parallel, so the sweep waits about as long as the slowest app instead of all of them in turn.
     // concurrentPerform runs at most one iteration per core at a time.
     private static func axWindowState(for pids: Set<pid_t>, needingTitles needsTitle: Set<CGWindowID>) -> AXState {
