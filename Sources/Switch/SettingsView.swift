@@ -19,6 +19,8 @@ private struct SettingsRowBackground: View {
 struct SettingsView: View {
     @StateObject private var model = SettingsModel()
     @ObservedObject private var prefs = SwitchPreferences.shared
+    /// macOS Reduce Motion, which the picker follows whatever this window says.
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @State private var tab: SettingsTab = .general
     @State private var draggedApp: String?
     @State private var openWindows: [WindowInfo] = []
@@ -603,8 +605,12 @@ struct SettingsView: View {
                 section("In the picker") {
                     VStack(spacing: 0) {
                         toggleRow("Reduce motion",
-                                  "Turn off picker fade, selection movement, and other switcher animations.",
-                                  $prefs.disableAnimations)
+                                  systemReduceMotion
+                                      ? "On because Reduce motion is on in macOS: System Settings > Accessibility > Display."
+                                      : "Turn off picker fade, selection movement, and other switcher animations.",
+                                  Binding(get: { prefs.disableAnimations || systemReduceMotion },
+                                          set: { prefs.disableAnimations = $0 }))
+                            .inert(systemReduceMotion)
                         Divider().opacity(0.4)
                         toggleRow("Show key hints",
                                   "Label the first nine windows with the key that picks them.",
@@ -629,8 +635,11 @@ struct SettingsView: View {
                                   $prefs.showHintStrip)
                         Divider().opacity(0.4)
                         toggleRow("Show window count",
-                                  "The number of windows in the top right of the picker.",
+                                  prefs.verticalList && !prefs.verticalShowHeader
+                                      ? "The number of windows in the top right of the picker. The vertical list shows it only with Show top header on."
+                                      : "The number of windows in the top right of the picker.",
                                   $prefs.showWindowCount)
+                            .inert(prefs.verticalList && !prefs.verticalShowHeader)
                         Divider().opacity(0.4)
                         toggleRow("Show notification badges",
                                   "The count from each app's Dock icon, on its icon in the picker.",
