@@ -134,67 +134,11 @@ struct SettingsView: View {
     private var pickerTab: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 26) {
-                section("Behavior") {
-                    VStack(spacing: 0) {
-                        toggleRow("Sticky picker",
-                                  "Release ⌘ to leave the picker open. Return to switch, Esc to cancel.",
-                                  $prefs.stickyMode)
-                        Divider().opacity(0.4)
-                        toggleRow("Keyboard only",
-                                  "Ignore mouse hover and click while the picker is open.",
-                                  $prefs.disableMouse)
-                        Divider().opacity(0.4)
-                        toggleRow("Click only",
-                                  "Ignore mouse hover while the picker is open. Click a window to pick it.",
-                                  $prefs.clickOnly)
-                            .inert(prefs.disableMouse)
-                        Divider().opacity(0.4)
-                        toggleRow("Vim navigation",
-                                  "Use H J K L to move the selection; ⇧⌘H hides. Turns off type to filter and home row keys.",
-                                  $prefs.vimNavigation)
-                        Divider().opacity(0.4)
-                        toggleRow("Home row keys",
-                                  "Pick the first nine windows with A S D F G J K L ; as well as 1-9. Turns off type to filter and Vim navigation.",
-                                  $prefs.homeRowSelection)
-                        Divider().opacity(0.4)
-                        toggleRow("Type to filter",
-                                  prefs.vimNavigation || prefs.homeRowSelection
-                                    ? "Turn this on to filter windows by typing. Turns off Vim navigation and home row keys."
-                                    : "Filter windows by typing while the picker is open. When disabled, ⌘W/⌘Q/⌘H work directly.",
-                                  $prefs.typeToFilter)
-                        Divider().opacity(0.4)
-                        toggleRow("Static order",
-                                  "Keep windows in the same spot every time instead of sorting by recent use.",
-                                  $prefs.staticOrder)
-                        if prefs.staticOrder {
-                            Divider().opacity(0.4)
-                            appOrderList
-                        }
-                        Divider().opacity(0.4)
-                        toggleRow("Only windows on the picker's display",
-                                  "List windows on the display the picker opens on (see Show picker on), not every display.",
-                                  $prefs.currentDisplayOnly)
-                        Divider().opacity(0.4)
-                        toggleRow("Move the cursor to the window",
-                                  "Jump the pointer to the chosen window when it sits on another display.",
-                                  $prefs.moveCursorToWindow)
-                        Divider().opacity(0.4)
-                        toggleRow("Hide minimized and hidden windows",
-                                  "Leave out windows that are minimized to the Dock or belong to hidden apps.",
-                                  $prefs.hideMinimizedWindows)
-                        Divider().opacity(0.4)
-                        toggleRow("Include apps with no windows",
-                                  "Show running Dock apps that don't currently have any windows. Picking one activates the app.",
-                                  $prefs.includeWindowlessApps)
-                        Divider().opacity(0.4)
-                        toggleRow("Leave out Finder with no windows",
-                                  "Finder is listed only while it has a window.",
-                                  $prefs.hideWindowlessFinder)
-                            .inert(!prefs.includeWindowlessApps)
-                    }
-                }
+                keyboardSection
 
-                advancedSection
+                windowsSection
+
+                displaysSection
 
                 crossSpaceSection
 
@@ -236,12 +180,35 @@ struct SettingsView: View {
         }
     }
 
-    private var advancedSection: some View {
-        section("Advanced") {
+    private var keyboardSection: some View {
+        section("Keyboard and mouse") {
             VStack(spacing: 0) {
-                sliderRow("Picker activation delay",
-                          "Hold the hotkey this long before the picker appears. A quick tap switches to your previous window without showing it. \(Int(prefs.pickerActivationDelay))ms",
-                          value: $prefs.pickerActivationDelay, in: 0...300, step: 10)
+                toggleRow("Sticky picker",
+                          "Release ⌘ to leave the picker open. Return to switch, Esc to cancel.",
+                          $prefs.stickyMode)
+                Divider().opacity(0.4)
+                toggleRow("Type to filter",
+                          prefs.vimNavigation || prefs.homeRowSelection
+                            ? "Turn this on to filter windows by typing. Turns off Vim navigation and home row keys."
+                            : "Filter windows by typing while the picker is open. When disabled, ⌘W/⌘Q/⌘H work directly.",
+                          $prefs.typeToFilter)
+                Divider().opacity(0.4)
+                toggleRow("Vim navigation",
+                          "Use H J K L to move the selection; ⇧⌘H hides. Turns off type to filter and home row keys.",
+                          $prefs.vimNavigation)
+                Divider().opacity(0.4)
+                toggleRow("Home row keys",
+                          "Pick the first nine windows with A S D F G J K L ; as well as 1-9. Turns off type to filter and Vim navigation.",
+                          $prefs.homeRowSelection)
+                Divider().opacity(0.4)
+                toggleRow("Keyboard only",
+                          "Ignore mouse hover and click while the picker is open.",
+                          $prefs.disableMouse)
+                Divider().opacity(0.4)
+                toggleRow("Click only",
+                          "Ignore mouse hover while the picker is open. Click a window to pick it.",
+                          $prefs.clickOnly)
+                    .inert(prefs.disableMouse)
                 Divider().opacity(0.4)
                 toggleRow("Reverse with Shift tap",
                           "While holding the hotkey, press Shift to step backward, or hold it to keep going. ⇧-Tab still works too.",
@@ -251,11 +218,56 @@ struct SettingsView: View {
                           "While the picker is open, ⌘` steps backward.",
                           $prefs.backtickReverses)
                 Divider().opacity(0.4)
+                sliderRow("Picker activation delay",
+                          "Hold the hotkey this long before the picker appears. A quick tap switches to your previous window without showing it. \(Int(prefs.pickerActivationDelay))ms",
+                          value: $prefs.pickerActivationDelay, in: 0...300, step: 10)
+            }
+        }
+    }
+
+    private var windowsSection: some View {
+        section("Windows") {
+            VStack(spacing: 0) {
+                toggleRow("Static order",
+                          "Keep windows in the same spot every time instead of sorting by recent use.",
+                          $prefs.staticOrder)
+                if prefs.staticOrder {
+                    Divider().opacity(0.4)
+                    appOrderList
+                }
+                Divider().opacity(0.4)
+                toggleRow("Hide minimized and hidden windows",
+                          "Leave out windows that are minimized to the Dock or belong to hidden apps.",
+                          $prefs.hideMinimizedWindows)
+                Divider().opacity(0.4)
+                toggleRow("Include apps with no windows",
+                          "Show running Dock apps that don't currently have any windows. Picking one activates the app.",
+                          $prefs.includeWindowlessApps)
+                Divider().opacity(0.4)
+                toggleRow("Leave out Finder with no windows",
+                          "Finder is listed only while it has a window.",
+                          $prefs.hideWindowlessFinder)
+                    .inert(!prefs.includeWindowlessApps)
+            }
+        }
+    }
+
+    private var displaysSection: some View {
+        section("Displays") {
+            VStack(spacing: 0) {
                 row(title: "Show picker on",
                     detail: "Mouse: the screen under the cursor. Active: the screen with the focused window. Primary: your main display.") {
                     segmented("Show picker on", $prefs.pickerDisplay)
                         .frame(width: 190)
                 }
+                Divider().opacity(0.4)
+                toggleRow("Only windows on the picker's display",
+                          "List only windows on the display the picker opens on.",
+                          $prefs.currentDisplayOnly)
+                Divider().opacity(0.4)
+                toggleRow("Move the cursor to the window",
+                          "Jump the pointer to the chosen window when it sits on another display.",
+                          $prefs.moveCursorToWindow)
             }
         }
     }
