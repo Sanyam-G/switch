@@ -233,6 +233,10 @@ final class SwitchModel: ObservableObject {
 
         thumbnailTask?.cancel()
         let thumbTargets = final.filter { !$0.isWindowless }
+        // Kept from the last open, so the first frame can already have them.
+        if SwitchPreferences.shared.showThumbnails, thumbTargets.contains(where: { thumbnails[$0.id] != nil }) {
+            logFirstThumbnail()
+        }
         let gen = armGeneration
         // No purge here: a current-app or Spaces list would drop every other window's thumbnail; prewarm purges.
         thumbnailTask = Task {
@@ -434,9 +438,13 @@ final class SwitchModel: ObservableObject {
 
     private func prewarmCache() {
         let started = Date()
-        WindowStore.shared.refresh { snap in
+        WindowStore.shared.refresh { [weak self] snap in
             let ws = snap.windows.allWindows
             let liveIDs = Set(ws.map { $0.id })
+            // thumbnails outlives the picker (the snapshotter holds the same images); closed windows leave both.
+            if let self, !self.visible, self.thumbnails.keys.contains(where: { !liveIDs.contains($0) }) {
+                self.thumbnails = self.thumbnails.filter { liveIDs.contains($0.key) }
+            }
             // By the sweep's whole CG list, not its listed windows: a window one sweep skips keeps its MRU place.
             let live = snap.windows.liveIDs
             Task.detached(priority: .utility) {
@@ -615,7 +623,6 @@ final class SwitchModel: ObservableObject {
     func cancel() {
         visible = false
         windows = []
-        thumbnails = [:]
         filterText = ""
         normCache = [:]
         refreshTimer?.invalidate()
