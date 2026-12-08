@@ -50,7 +50,7 @@ final class SwitchModel: ObservableObject {
     #if DEBUG
     init() {
         for (q, t) in [("memo", "メモ"), ("weixin", "微信"), ("cafe", "Café"), ("sa", "Safari")] {
-            assert(Self.fuzzyScore(pattern: Self.norm(q), target: Self.norm(t)) != nil, "\(q) should match \(t)")
+            assert(WindowFilter.fuzzyScore(pattern: WindowFilter.norm(q), target: WindowFilter.norm(t)) != nil, "\(q) should match \(t)")
         }
         // Window 1-4 over window 5, two full rows, one row.
         for (from, count, to) in [(0, 5, 4), (1, 5, 4), (3, 5, 4), (4, 5, 4), (3, 8, 7), (5, 8, 5), (1, 4, 1), (0, 1, 0)] {
@@ -90,21 +90,7 @@ final class SwitchModel: ObservableObject {
                 Perf.signposter.endInterval("Refilter", interval, "\(self.windows.count) windows, filter \(self.filterText.count) characters, \(self.filteredWindows.count) shown")
             }
         }
-        let q = Self.norm(filterText)
-        guard !q.isEmpty else { filteredWindows = windows; return }
-        let scored: [(WindowInfo, Bool, Int)] = windows.compactMap { w in
-            if let a = Self.fuzzyScore(pattern: q, target: Self.norm(w.appName)) { return (w, true, a) }
-            return Self.fuzzyScore(pattern: q, target: Self.norm(w.title)).map { (w, false, $0) }
-        }
-        // App-name matches before title-only ones, each by its own score; titles change, app names are muscle memory (#205).
-        filteredWindows = scored.sorted { $0.1 != $1.1 ? $0.1 : $0.2 > $1.2 }.map { $0.0 }
-    }
-
-    /// The filter arrives as layout characters, so no IME composes it (#89). Romanize both sides instead:
-    /// "memo" finds メモ, "weixin" finds 微信, "cafe" finds Café. Kanji romanize with Mandarin readings.
-    private static func norm(_ s: String) -> String {
-        (s.applyingTransform(.toLatin, reverse: false) ?? s)
-            .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+        filteredWindows = WindowFilter.ranked(windows, by: filterText)
     }
 
     /// Shared with the panel sizer so it reserves the header only when the view draws one.
@@ -127,25 +113,6 @@ final class SwitchModel: ObservableObject {
     private var selectedWindow: WindowInfo? {
         let list = filteredWindows
         return list.indices.contains(selected) ? list[selected] : nil
-    }
-
-    private static func fuzzyScore(pattern: String, target: String) -> Int? {
-        let pat = Array(pattern)
-        let tgt = Array(target)
-        var score = 0
-        var patIdx = 0
-        var lastMatch = -1
-        for (i, c) in tgt.enumerated() {
-            guard patIdx < pat.count else { break }
-            if c == pat[patIdx] {
-                score += 1
-                if lastMatch == i - 1 { score += 5 }
-                if i == 0 || !tgt[i - 1].isLetter { score += 3 }
-                lastMatch = i
-                patIdx += 1
-            }
-        }
-        return patIdx == pat.count ? score : nil
     }
 
     func arm(_ style: HotkeyManager.ArmStyle) {
