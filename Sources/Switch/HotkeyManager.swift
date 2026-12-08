@@ -56,7 +56,6 @@ final class HotkeyManager {
     private let stateLock = NSLock()
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
-    private var armed: Mode?
     private var armedBinding: HotkeyBinding?
     private var armedSticky = false
     private var armedAt: Date?
@@ -247,7 +246,7 @@ final class HotkeyManager {
     private func shouldPassThrough() -> Bool {
         stateLock.lock()
         let bid = frontmostBundleID
-        let isArmed = armed != nil
+        let isArmed = armedBinding != nil
         stateLock.unlock()
         guard !isArmed, let bid else { return false }
         let apps = UserDefaults.standard.stringArray(forKey: SwitchPreferences.passthroughAppsKey) ?? []
@@ -407,12 +406,11 @@ final class HotkeyManager {
             }
 
             stateLock.lock()
-            let armedMode = armed
             let activeBinding = armedBinding
             let sticky = armedSticky
             stateLock.unlock()
 
-            if armedMode != nil {
+            if activeBinding != nil {
                 stateLock.lock()
                 keysWhileArmed += 1
                 stateLock.unlock()
@@ -478,7 +476,7 @@ final class HotkeyManager {
             let shiftRising = shift && !lastShift
             let shiftFalling = !shift && lastShift
             lastShift = shift
-            guard armed != nil else {
+            guard armedBinding != nil else {
                 stateLock.unlock()
                 return Unmanaged.passUnretained(event)
             }
@@ -527,7 +525,7 @@ final class HotkeyManager {
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
             guard let self else { return }
             self.stateLock.lock()
-            let live = self.shiftGen == gen && self.shiftTapPending && self.armed != nil
+            let live = self.shiftGen == gen && self.shiftTapPending && self.armedBinding != nil
             if live { self.shiftRepeating = true }
             self.stateLock.unlock()
             guard live else { return }
@@ -546,10 +544,9 @@ final class HotkeyManager {
         effective.sticky = style.sticky || UserDefaults.standard.bool(forKey: SwitchPreferences.stickyModeKey)
         effective.reverse = shift
         stateLock.lock()
-        let isFirst = armed == nil
+        let isFirst = armedBinding == nil
         if isFirst {
             armGen &+= 1
-            armed = style.mode
             armedBinding = binding
             armedSticky = effective.sticky
             armedAt = Date()
@@ -580,11 +577,10 @@ final class HotkeyManager {
     var isArmed: Bool {
         stateLock.lock()
         defer { stateLock.unlock() }
-        return armed != nil
+        return armedBinding != nil
     }
 
     private func clearArmedLocked() {
-        armed = nil
         armedBinding = nil
         armedSticky = false
         armedAt = nil
@@ -629,15 +625,7 @@ final class HotkeyManager {
     func recoverIfReleaseWasMissed() {
         let hardware = CGEventSource.flagsState(.combinedSessionState)
         stateLock.lock()
-        guard let mode = armed, let binding = armedBinding, let at = armedAt else {
-            stateLock.unlock()
-            return
-        }
-        let sticky = armedSticky
-        stateLock.unlock()
-        guard !sticky, !binding.modifiersHeld(hardware) else { return }
-        stateLock.lock()
-        guard armed == mode, armedBinding == binding, armedAt == at else {
+        guard let binding = armedBinding, !armedSticky, !binding.modifiersHeld(hardware) else {
             stateLock.unlock()
             return
         }
