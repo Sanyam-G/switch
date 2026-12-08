@@ -347,6 +347,8 @@ struct SettingsView: View {
                 VStack(spacing: 2) {
                     ForEach(apps, id: \.self) { name in
                         appOrderRow(name: name)
+                            .accessibilityAction(named: "Move up") { moveApp(name, by: -1, in: apps) }
+                            .accessibilityAction(named: "Move down") { moveApp(name, by: 1, in: apps) }
                             .onDrag {
                                 draggedApp = name
                                 return NSItemProvider(object: name as NSString)
@@ -355,8 +357,7 @@ struct SettingsView: View {
                                 item: name,
                                 current: $draggedApp,
                                 apps: apps,
-                                // Keep the rank of apps with no window open right now.
-                                commit: { order in prefs.appOrder = order + prefs.appOrder.filter { !order.contains($0) } }
+                                commit: commitAppOrder
                             ))
                     }
                 }
@@ -366,17 +367,33 @@ struct SettingsView: View {
         .padding(.vertical, 10)
     }
 
+    private func commitAppOrder(_ order: [String]) {
+        // Keep the rank of apps with no window open right now.
+        prefs.appOrder = order + prefs.appOrder.filter { !order.contains($0) }
+    }
+
+    /// The VoiceOver way to reorder, since dragging is mouse only.
+    private func moveApp(_ name: String, by offset: Int, in apps: [String]) {
+        guard let from = apps.firstIndex(of: name), apps.indices.contains(from + offset) else { return }
+        var next = apps
+        next.swapAt(from, from + offset)
+        commitAppOrder(next)
+    }
+
     private func appOrderRow(name: String) -> some View {
         HStack(spacing: 8) {
             Image(systemName: "line.3.horizontal")
                 .foregroundStyle(.tertiary)
                 .font(.system(size: 11))
+                .accessibilityHidden(true)
             if let icon = NSWorkspace.shared.runningApplications.first(where: { $0.localizedName == name })?.icon {
                 Image(nsImage: icon).resizable().frame(width: 18, height: 18)
+                    .accessibilityHidden(true)
             }
             Text(name).font(.system(size: 12))
             Spacer()
         }
+        .accessibilityElement(children: .combine)
         .padding(.vertical, 4)
         .padding(.horizontal, 6)
         .contentShape(Rectangle())
@@ -419,7 +436,7 @@ struct SettingsView: View {
                 HStack(spacing: 8) {
                     Text(text).font(.system(size: 12))
                     Spacer()
-                    removeButton { items.wrappedValue.removeAll { $0 == text } }
+                    removeButton("Remove \(text)") { items.wrappedValue.removeAll { $0 == text } }
                 }
                 .padding(.vertical, 4)
                 .padding(.horizontal, 6)
@@ -445,7 +462,12 @@ struct SettingsView: View {
             }
         } add: {
             Menu {
-                ForEach(addableApps(excluding: apps.wrappedValue), id: \.bundleIdentifier) { app in
+                let addable = addableApps(excluding: apps.wrappedValue)
+                if addable.isEmpty {
+                    Button("Open a window of the app first") {}
+                        .disabled(true)
+                }
+                ForEach(addable, id: \.bundleIdentifier) { app in
                     Button {
                         if let bid = app.bundleIdentifier {
                             apps.wrappedValue.insert(bid)
@@ -500,7 +522,7 @@ struct SettingsView: View {
                     .lineLimit(1)
             }
             Spacer()
-            removeButton(action: onRemove)
+            removeButton("Remove \(name)", action: onRemove)
         }
         .padding(.vertical, 4)
         .padding(.horizontal, 6)
@@ -756,12 +778,13 @@ struct SettingsView: View {
             .foregroundStyle(.tertiary)
     }
 
-    private func removeButton(action: @escaping () -> Void) -> some View {
+    private func removeButton(_ label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: "xmark.circle.fill")
                 .foregroundStyle(.secondary)
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(label)
     }
 
     private func toggleRow(_ title: String, _ detail: String, _ isOn: Binding<Bool>) -> some View {
@@ -794,6 +817,7 @@ struct SettingsView: View {
 
     private func hotkeyBindingRow(row: String, label: String, slot: HotkeyConfig.Slot) -> some View {
         let single = label == "Shortcut"
+        let spoken = single ? "\(row) shortcut" : "\(row) \(label) shortcut"
         return HStack(spacing: 8) {
             caption(label)
                 .frame(width: 76, alignment: .leading)
@@ -801,11 +825,11 @@ struct SettingsView: View {
                 binding: model.bindings[slot],
                 onCapture: { model.apply($0, to: slot) },
                 accent: prefs.accent.color,
-                accessibilityName: single ? "\(row) shortcut" : "\(row) \(label) shortcut"
+                accessibilityName: spoken
             )
             .frame(width: 150, height: 28)
             if model.bindings[slot] != nil {
-                removeButton { model.apply(nil, to: slot) }
+                removeButton("Clear \(spoken)") { model.apply(nil, to: slot) }
                     .help(single ? "Clear shortcut" : "Clear \(label.lowercased()) shortcut")
             }
         }
