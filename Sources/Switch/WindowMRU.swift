@@ -12,6 +12,13 @@ enum WindowMRU {
         stamps[id] = Date()
     }
 
+    /// Stamps the time something happened rather than now, never moving a stamp back:
+    /// an answer that arrives late can't outrank a focus change recorded after the event.
+    static func touch(_ id: CGWindowID, at: Date) {
+        lock.lock(); defer { lock.unlock() }
+        stamps[id] = max(stamps[id] ?? at, at)
+    }
+
     /// Returns `windows` sorted by MRU descending. If `frontmost` is provided, it is pinned to position 0.
     /// Windows with no MRU stamp fall back to their original enumeration order.
     static func sorted(_ windows: [WindowInfo], frontmost: WindowInfo?) -> [WindowInfo] {
