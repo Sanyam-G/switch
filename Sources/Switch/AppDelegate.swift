@@ -248,8 +248,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let interval = Perf.begin("Finish")
         cancelPendingPresent()
         hotkey?.clearShownArm()
-        if commit { model?.commit(stickyQuickTap: stickyQuickTap) } else { model?.cancel() }
+        // Off screen first, so the picker goes on release and doesn't sit frozen through commit's AX calls.
+        // The panel never activates or becomes key, so this changes nothing the focus path depends on.
         window?.dismiss()
+        if commit { model?.commit(stickyQuickTap: stickyQuickTap) } else { model?.cancel() }
         if let interval { Perf.signposter.endInterval("Finish", interval, "commit \(commit)") }
     }
 
