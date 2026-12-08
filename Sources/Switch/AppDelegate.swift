@@ -46,12 +46,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let hotkey = HotkeyManager()
 
         // Most tap callbacks force a pending picker onto screen before acting.
-        let present: () -> Void = { [weak self] in self?.presentNowIfPending(window: window) }
+        let present: () -> Void = { [weak self] in self?.presentNowIfPending() }
 
         hotkey.onArm = { [weak self] style in
             model.arm(style)
             window.prepare()
-            self?.schedulePresent(window: window)
+            self?.schedulePresent()
         }
         hotkey.onAdvance = { reverse, clamp in
             present()
@@ -218,22 +218,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return "Hotkeys paused: Secure Input is on in \(app)"
     }
 
-    private func schedulePresent(window: SwitcherWindow) {
-        pendingPresent?.cancel()
-        let work = DispatchWorkItem { [weak self, weak window] in
+    private func schedulePresent() {
+        cancelPendingPresent()
+        let work = DispatchWorkItem { [weak self] in
             self?.pendingPresent = nil
-            window?.present()
+            self?.window?.present()
         }
         pendingPresent = work
         let ms = SwitchPreferences.storedActivationDelay
         DispatchQueue.main.asyncAfter(deadline: .now() + ms / 1000.0, execute: work)
     }
 
-    private func presentNowIfPending(window: SwitcherWindow) {
-        guard let pending = pendingPresent else { return }
-        pending.cancel()
-        pendingPresent = nil
-        window.present()
+    private func presentNowIfPending() {
+        guard pendingPresent != nil else { return }
+        cancelPendingPresent()
+        window?.present()
     }
 
     /// Every way the picker closes. clearShownArm leaves alone an arm the tap made after this one,
