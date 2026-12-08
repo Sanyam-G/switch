@@ -140,7 +140,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if !model.visible {
                     hotkey.clearShownArm()
                 } else if self.pendingPresent == nil && self.window?.isVisible == false {
-                    // Hiding Switch takes the panel off screen but leaves model.visible set (#211).
+                    // Off screen with model.visible set. The likely cause is Switch being hidden, which is unproven (#211).
                     HotkeyManager.log.error("picker open but not on screen, closing it")
                     cancelAndDismiss()
                 } else {

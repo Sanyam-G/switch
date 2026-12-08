@@ -111,7 +111,7 @@ final class SwitcherWindow: NSPanel {
         case .mouse:
             return mouseScreen() ?? NSScreen.main
         case .active:
-            // NSScreen.main can follow Switch's own key window, on any Space, so an open Settings window would win (#214).
+            // Likely cause, untested: NSScreen.main follows Switch's own key window on any Space, so an open Settings window wins (#214).
             let ownWindowOpen = NSApp.windows.contains { $0.isVisible && $0.styleMask.contains(.titled) }
             return ownWindowOpen ? frontmostWindowScreen() ?? mouseScreen() ?? NSScreen.main : NSScreen.main
         case .primary:
