@@ -285,11 +285,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             win.delegate = self
             onboardingWindow = win
         }
-        // .regular (Dock, ⌘-Tab) only before the tap runs: an inactive .regular app's activate() is ignored, breaking switching.
-        if !servicesStarted { NSApp.setActivationPolicy(.regular) }
-        NSApp.activate(ignoringOtherApps: true)
+        comeForward()
         onboardingWindow?.makeKeyAndOrderFront(nil)
         onboardingWindow?.orderFrontRegardless()
+    }
+
+    /// An accessory app's windows are invisible to app switchers, so go .regular (Dock, ⌘-Tab), but only
+    /// before the tap runs: an inactive .regular app's activate() is ignored, breaking switching.
+    private func comeForward() {
+        if !servicesStarted { NSApp.setActivationPolicy(.regular) }
+        NSApp.activate(ignoringOtherApps: true)
     }
 }
 
@@ -303,11 +308,8 @@ extension AppDelegate: NSWindowDelegate {
 }
 
 extension AppDelegate: SPUStandardUserDriverDelegate {
-    // An accessory app's windows are invisible to app switchers; go regular while Sparkle's update UI is up,
-    // but only before the tap runs: an inactive .regular app's activate() is ignored, breaking switching.
     func standardUserDriverWillHandleShowingUpdate(_ handleShowingUpdate: Bool, forUpdate update: SUAppcastItem, state: SPUUserUpdateState) {
-        if !servicesStarted { NSApp.setActivationPolicy(.regular) }
-        NSApp.activate(ignoringOtherApps: true)
+        comeForward()
     }
 
     func standardUserDriverWillFinishUpdateSession() {
