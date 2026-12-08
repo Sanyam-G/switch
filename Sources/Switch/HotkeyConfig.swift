@@ -152,10 +152,10 @@ enum HotkeyValidator {
         // Shift never takes part in matching, so ⌘⇧Z would fire on (and swallow) plain ⌘Z.
         let cleaned = b.cgFlags.intersection(.primaryModifiers)
         if cleaned.isEmpty {
-            return "Needs at least one modifier (⌘, ⌥, or ⌃)."
+            return "Add ⌘, ⌥ or ⌃ to the shortcut."
         }
         for (rk, rf) in reserved where rk == b.keyCode && rf == cleaned {
-            return "That combo is reserved by macOS or common apps."
+            return "\(b.displayString) is a common app shortcut. Pick another."
         }
         return nil
     }

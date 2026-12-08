@@ -48,7 +48,7 @@ final class SettingsModel: ObservableObject {
     func apply(_ b: HotkeyBinding?, to slot: HotkeyConfig.Slot) -> Bool {
         rejectMessage = b.flatMap { b in
             HotkeyValidator.reject(b)
-                ?? (bindings.contains { $0.key != slot && $0.value.conflicts(with: b) } ? "That shortcut is already assigned." : nil)
+                ?? (bindings.contains { $0.key != slot && $0.value.conflicts(with: b) } ? "\(b.displayString) is already used by another Switch hotkey." : nil)
         }
         guard rejectMessage == nil else { return false }
         HotkeyConfig.shared[slot] = b
