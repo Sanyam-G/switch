@@ -32,8 +32,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var onboardingWindow: NSWindow?
     private var focusTracker: FocusTracker?
     private var servicesStarted = false
-    private var permsTimer: Timer?
-    private var armedWatchdog: Timer?
+    private var watchdog: Timer?
     private var clickAwayMonitor: Any?
     private var pendingPresent: DispatchWorkItem?
     private var cancellables: Set<AnyCancellable> = []
@@ -126,23 +125,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         startServicesIfNeeded()
         if !OnboardingModel.requiredGranted { showOnboarding() }
 
-        // Background poll: as soon as Accessibility is granted, install the tap.
-        permsTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] timer in
-            guard let self else { return }
-            if self.servicesStarted {
-                timer.invalidate()
-                self.permsTimer = nil
-            } else {
-                self.startServicesIfNeeded()
-            }
-        }
-
-        // Watchdog: armed with no panel on screen means the tap is consuming keystrokes
-        // for a picker that doesn't exist (the "keyboard stops working until Switch
-        // quits" report). Clear it. model.arm sets visible before scheduling the present.
-        armedWatchdog = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+        // Watchdog: installs the tap as soon as Accessibility is granted. Armed with no panel on screen
+        // means the tap is consuming keystrokes for a picker that doesn't exist (the "keyboard stops
+        // working until Switch quits" report), so clear it. model.arm sets visible before scheduling the present.
+        watchdog = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
+                self.startServicesIfNeeded()
                 let tapMissing = self.servicesStarted && self.hotkey?.tapIsMissing(trusted: AXIsProcessTrusted()) == true
                 self.statusBar?.setWarning(Self.hotkeyWarning(tapMissing: tapMissing))
                 guard let hotkey = self.hotkey, let model = self.model else { return }
@@ -266,7 +255,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func startServicesIfNeeded() {
-        // A failed start leaves servicesStarted false so the permission poll tries again.
+        // A failed start leaves servicesStarted false so the watchdog tries again.
         guard !servicesStarted, hotkey?.start() == true else { return }
         servicesStarted = true
         // The tap is live now; onboarding or Sparkle went .regular only while it couldn't be, whatever window is still up.
