@@ -132,17 +132,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
 
-        // Watchdog: armed with no panel visible means the tap is consuming keystrokes
+        // Watchdog: armed with no panel on screen means the tap is consuming keystrokes
         // for a picker that doesn't exist (the "keyboard stops working until Switch
         // quits" report). Clear it. model.arm sets visible before scheduling the present.
         armedWatchdog = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                self.statusBar?.setWarning(Self.hotkeyWarning())
+                let tapMissing = self.servicesStarted && self.hotkey?.tapIsMissing(trusted: AXIsProcessTrusted()) == true
+                self.statusBar?.setWarning(Self.hotkeyWarning(tapMissing: tapMissing))
                 guard let hotkey = self.hotkey, let model = self.model else { return }
                 guard hotkey.isArmed else { return }
+                hotkey.logLongArm(onScreen: self.window?.isVisible == true)
                 if !model.visible {
                     hotkey.clearShownArm()
+                } else if self.pendingPresent == nil && self.window?.isVisible == false {
+                    // Hiding Switch takes the panel off screen but leaves model.visible set (#211).
+                    HotkeyManager.log.error("picker open but not on screen, closing it")
+                    cancelAndDismiss()
                 } else {
                     hotkey.recoverIfReleaseWasMissed()
                 }
@@ -204,8 +210,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Shown in the menu bar when macOS keeps keys from reaching the tap (#198).
-    private static func hotkeyWarning() -> String? {
+    private static func hotkeyWarning(tapMissing: Bool) -> String? {
         if !AXIsProcessTrusted() { return "Hotkeys off: Accessibility is not granted" }
+        // Granted but refused. A stale grant after an update is one cause, and re-adding Switch fixed that (#167).
+        if tapMissing { return "Hotkeys off: macOS refused them. Re-adding Switch in Accessibility may help" }
         guard IsSecureEventInputEnabled() else { return nil }
         let root = IORegistryGetRootEntry(kIOMainPortDefault)
         defer { IOObjectRelease(root) }
