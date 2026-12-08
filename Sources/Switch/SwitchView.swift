@@ -9,7 +9,8 @@ enum PickerLayout {
     /// Without a header the list keeps a little more air at the top.
     static func listTopPadding(showHeader: Bool) -> CGFloat { showHeader ? 10 : 14 }
     /// Pinned on the row: two text lines need 32pt, a preview 50pt, plus 6pt above and below.
-    static func listRowHeight(preview: Bool, icon: CGFloat) -> CGFloat { max(preview ? 50 : 32, icon) + 12 }
+    static func listRowHeight(preview: Bool, icon: CGFloat) -> CGFloat { max(preview ? listPreviewSize.height : 32, icon) + 12 }
+    static let listPreviewSize = CGSize(width: 88, height: 50)
     static let gridSpacing: CGFloat = 14
     static let gridHorizontalPadding: CGFloat = 22
     static let gridTopPadding: CGFloat = 4
@@ -21,6 +22,8 @@ enum PickerLayout {
         min(1.5, (CGFloat(max(configured, 1)) / CGFloat(gridColumns(configured: configured, count: count))).squareRoot())
     }
     static let tilePadding: CGFloat = 9
+    /// Between a tile's thumbnail and the edge of its image area.
+    static let thumbnailInset: CGFloat = 6
     static let tileTitleSpacing: CGFloat = 7
     static let tileTitleHeight: CGFloat = 16
     /// A tile's height beyond its thumbnail.
@@ -371,7 +374,7 @@ struct SwitchView: View {
                     Image(nsImage: img)
                         .resizable()
                         .aspectRatio(contentMode: .fit)
-                        .padding(6)
+                        .padding(PickerLayout.thumbnailInset)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .transition(.opacity)
                 } else if let icon {
@@ -498,10 +501,10 @@ struct SwitchView: View {
                         Image(nsImage: img)
                             .resizable()
                             .aspectRatio(contentMode: .fit)
-                            .frame(width: 88, height: 50)
+                            .frame(width: PickerLayout.listPreviewSize.width, height: PickerLayout.listPreviewSize.height)
                     } else {
                         Color.black.opacity(0.22)
-                            .frame(width: 88, height: 50)
+                            .frame(width: PickerLayout.listPreviewSize.width, height: PickerLayout.listPreviewSize.height)
                     }
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))

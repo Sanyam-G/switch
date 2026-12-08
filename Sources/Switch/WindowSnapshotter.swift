@@ -60,28 +60,34 @@ actor WindowSnapshotter {
             outcome = "cancelled"
             return cache[id]
         }
+        let box = thumbBox
         let captured = await Self.offActor { () -> (shareable: Bool, image: CGImage?) in
             // Sharing state none = DRM or a window that opted out; the capture attempts are what players detect and block on.
             guard Self.isShareable(id) else { return (false, nil) }
-            return (true, Self.captureViaCG(id: id))
+            return (true, Self.captureViaCG(id: id, box: box))
         }
         releaseCaptureSlot()
         guard captured.shareable else { return nil }
 
         if let cg = captured.image {
             let img = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
-            cache[id] = img
+            store(img, for: id, capturedIn: box)
             outcome = "cg"
             return img
         }
 
-        if let img = await captureViaSCK(id: id) {
-            cache[id] = img
+        if let img = await captureViaSCK(id: id, box: box) {
+            store(img, for: id, capturedIn: box)
             outcome = "sck"
             return img
         }
         outcome = "failed"
         return nil
+    }
+
+    /// An image taken before the box grew would draw upscaled, so it isn't kept.
+    private func store(_ img: NSImage, for id: CGWindowID, capturedIn box: CGSize) {
+        if box.width >= thumbBox.width, box.height >= thumbBox.height { cache[id] = img }
     }
 
     /// CG captures at once. Each blocks a thread for a WindowServer round trip and a resample, so a refresh
@@ -114,7 +120,7 @@ actor WindowSnapshotter {
         }
     }
 
-    private func captureViaSCK(id: CGWindowID) async -> NSImage? {
+    private func captureViaSCK(id: CGWindowID, box: CGSize) async -> NSImage? {
         do {
             guard let content = await currentShareableContent(),
                   let scWindow = content.windows.first(where: { $0.windowID == id }) else { return nil }
@@ -123,9 +129,9 @@ actor WindowSnapshotter {
             _ = switch_try({ filter = SCContentFilter(desktopIndependentWindow: scWindow) }, &reason)
             guard let filter else { return nil }
             let cfg = SCStreamConfiguration()
-            let scale = Self.thumbScale(scWindow.frame.size)
-            cfg.width = max(1, Int(scWindow.frame.width * scale))
-            cfg.height = max(1, Int(scWindow.frame.height * scale))
+            let scale = Self.thumbScale(scWindow.frame.size, box: box)
+            cfg.width = max(1, Int((scWindow.frame.width * scale).rounded()))
+            cfg.height = max(1, Int((scWindow.frame.height * scale).rounded()))
             cfg.showsCursor = false
             let cg = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg)
             return NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
@@ -142,7 +148,7 @@ actor WindowSnapshotter {
         return sharing != 0
     }
 
-    private nonisolated static func captureViaCG(id: CGWindowID) -> CGImage? {
+    private nonisolated static func captureViaCG(id: CGWindowID, box: CGSize) -> CGImage? {
         // CGWindowListCreateImage is deprecated in 14+ but the only path for off-Space windows.
         let interval = Perf.begin("CG capture")
         var source = (w: 0, h: 0), output = (w: 0, h: 0)
@@ -157,8 +163,9 @@ actor WindowSnapshotter {
         }
         source = (cg.width, cg.height)
         guard cg.width > 0, cg.height > 0 else { return nil }
-        let scale = thumbScale(CGSize(width: cg.width, height: cg.height))
-        let w = max(1, Int(CGFloat(cg.width) * scale)), h = max(1, Int(CGFloat(cg.height) * scale))
+        let scale = thumbScale(CGSize(width: cg.width, height: cg.height), box: box)
+        // Nearest, not truncated: the side that fills the box comes out exactly its size, not a pixel short.
+        let w = max(1, Int((CGFloat(cg.width) * scale).rounded())), h = max(1, Int((CGFloat(cg.height) * scale).rounded()))
         guard scale < 1, let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
                                              space: CGColorSpaceCreateDeviceRGB(),
                                              bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue) else {
@@ -175,12 +182,28 @@ actor WindowSnapshotter {
         return small
     }
 
-    // Tiles top out at 300pt tall, 600px on Retina; a full-size bitmap per window
-    // was ~6MB each, all held and recaptured every 1.5s while the picker shows.
+    // A full-size bitmap per window was ~6MB each, all held and recaptured every 1.5s while the picker shows.
     private nonisolated static let thumbMaxSide: CGFloat = 1000
+    /// The picker's largest thumbnail area in pixels, set by the model from its layout. Until then only the 1000 px cap applies.
+    private var thumbBox = CGSize(width: thumbMaxSide, height: thumbMaxSide)
+    private var thumbBoxVersion = 0
 
-    private nonisolated static func thumbScale(_ size: CGSize) -> CGFloat {
-        min(1, thumbMaxSide / max(size.width, size.height, 1))
+    /// True when the box grew: the cache is emptied, since its images would draw upscaled.
+    /// A version older than the last one set is ignored.
+    func setThumbBox(_ box: CGSize, version: Int) -> Bool {
+        guard version > thumbBoxVersion else { return false }
+        thumbBoxVersion = version
+        let grew = box.width > thumbBox.width || box.height > thumbBox.height
+        thumbBox = box
+        if grew { cache.removeAll() }
+        return grew
+    }
+
+    /// Fit inside the box the way the view's aspect fit draws it, at most 1000 px on the long side, never enlarged.
+    /// Sources are nominal resolution, so window points and source pixels match.
+    private nonisolated static func thumbScale(_ size: CGSize, box: CGSize) -> CGFloat {
+        let w = max(size.width, 1), h = max(size.height, 1)
+        return min(1, thumbMaxSide / max(w, h), box.width / w, box.height / h)
     }
 
     /// Drop cached entries for windows no longer in `keep`. Used by the pre-warm path

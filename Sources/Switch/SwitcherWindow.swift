@@ -103,6 +103,9 @@ final class SwitcherWindow: NSPanel {
         orderOut(nil)
     }
 
+    /// The box, in points, every layout the current settings allow fits a thumbnail inside.
+    static func largestThumbnailBox() -> CGSize { SwitcherPanelSize.largestThumbnailBox() }
+
     static func pickerScreen() -> NSScreen? {
         switch SwitchPreferences.shared.pickerDisplay {
         case .mouse:
@@ -190,8 +193,8 @@ private enum SwitcherPanelSize {
         return NSSize(width: max(SwitchPreferences.minListPanelWidth, SwitchPreferences.defaultListPanelWidth * widthScale), height: height)
     }
 
-    private static func gridSize(count: Int, header: CGFloat, widthScale: CGFloat, screen: NSScreen?) -> NSSize {
-        let tileThumb = prefs.showThumbnails ? prefs.thumbnailHeight : SwitchPreferences.compactThumbnailHeight
+    /// Before the screen fit, which only narrows it.
+    private static func gridWidth(count: Int, widthScale: CGFloat) -> CGFloat {
         let configuredColumns = max(prefs.gridColumns, 1)
         let columns = PickerLayout.gridColumns(configured: configuredColumns, count: count)
         let baseWidth: CGFloat = CGFloat(SwitchPreferences.defaultGridPanelWidth) * widthScale
@@ -200,6 +203,14 @@ private enum SwitcherPanelSize {
         let scale = PickerLayout.tileScale(configured: configuredColumns, count: count)
         let columnWidth = usable / CGFloat(configuredColumns) * scale
         let width = horizontalPadding + CGFloat(columns) * columnWidth + CGFloat(columns - 1) * PickerLayout.gridSpacing
+        return max(560, width)
+    }
+
+    private static func gridSize(count: Int, header: CGFloat, widthScale: CGFloat, screen: NSScreen?) -> NSSize {
+        let tileThumb = prefs.showThumbnails ? prefs.thumbnailHeight : SwitchPreferences.compactThumbnailHeight
+        let configuredColumns = max(prefs.gridColumns, 1)
+        let columns = PickerLayout.gridColumns(configured: configuredColumns, count: count)
+        let scale = PickerLayout.tileScale(configured: configuredColumns, count: count)
 
         let height = wholeRowsHeight(
             rows: Int(ceil(Double(count) / Double(columns))),
@@ -210,7 +221,27 @@ private enum SwitcherPanelSize {
             minHeight: 320,
             screen: screen
         )
-        return NSSize(width: max(560, width), height: height)
+        return NSSize(width: gridWidth(count: count, widthScale: widthScale), height: height)
+    }
+
+    /// A list row's preview, or a grid tile's image: its column, which the 560pt floor can widen past the
+    /// configured width, by its scaled thumbnail height, both less the insets. Spaces always use the list.
+    static func largestThumbnailBox() -> CGSize {
+        var box = PickerLayout.listPreviewSize
+        guard !prefs.verticalList else { return box }
+        let widthScale = CGFloat(SwitchPreferences.clampedPanelWidthScale(prefs.panelWidthScale))
+        let tileThumb = CGFloat(prefs.showThumbnails ? prefs.thumbnailHeight : SwitchPreferences.compactThumbnailHeight)
+        let configuredColumns = max(prefs.gridColumns, 1)
+        let inset = PickerLayout.thumbnailInset * 2
+        // More windows than columns lay out like a full row.
+        for count in 1...configuredColumns {
+            let columns = CGFloat(PickerLayout.gridColumns(configured: configuredColumns, count: count))
+            let tileWidth = (gridWidth(count: count, widthScale: widthScale) - PickerLayout.gridHorizontalPadding * 2
+                - (columns - 1) * PickerLayout.gridSpacing) / columns
+            box.width = max(box.width, tileWidth - PickerLayout.tilePadding * 2 - inset)
+            box.height = max(box.height, tileThumb * PickerLayout.tileScale(configured: configuredColumns, count: count) - inset)
+        }
+        return box
     }
 
     private static func fit(_ size: NSSize, on screen: NSScreen?) -> NSSize {

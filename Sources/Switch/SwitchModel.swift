@@ -410,7 +410,35 @@ final class SwitchModel: ObservableObject {
         }
     }
 
+    private var thumbSizeSink: AnyCancellable?
+    private var thumbBox: CGSize = .zero
+    private var thumbBoxVersion = 0
+
+    /// Thumbnails are captured at the largest size the current layout draws on the sharpest display.
+    private func updateThumbnailSize() {
+        let backingScale = NSScreen.screens.map(\.backingScaleFactor).max() ?? 2
+        let points = SwitcherWindow.largestThumbnailBox()
+        let box = CGSize(width: (points.width * backingScale).rounded(.up), height: (points.height * backingScale).rounded(.up))
+        guard box != thumbBox else { return }
+        thumbBox = box
+        thumbBoxVersion += 1
+        let version = thumbBoxVersion
+        Task {
+            guard await WindowSnapshotter.shared.setThumbBox(box, version: version) else { return }
+            // Bigger than what's held: recapture rather than draw the old images upscaled.
+            guard visible else { thumbnails = [:]; return }
+            await fetchThumbnails(for: windows.filter { !$0.isWindowless }, force: false, batch: true)
+        }
+    }
+
     func startPrewarm() {
+        updateThumbnailSize()
+        if thumbSizeSink == nil {
+            thumbSizeSink = SwitchPreferences.shared.objectWillChange.map { _ in }
+                .merge(with: NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification).map { _ in })
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] in self?.updateThumbnailSize() }
+        }
         prewarmTimer?.invalidate()
         prewarmTimer = Timer.scheduledTimer(withTimeInterval: 3.0, repeats: true) { [weak self] _ in
             Task { @MainActor in
