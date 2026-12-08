@@ -50,7 +50,8 @@ Prices from each app's site in November 2026. AltTab has many more settings, so 
 - ⌘-Tab cycles all windows, ⇧ goes backward
 - ⌥-` cycles the windows of the current app
 - Type to filter by app name or window title
-- 1-9 (or numpad) picks a tile
+- 1-9 (or numpad) picks a tile, ⌘1-9 selects it without switching
+- Middle-click a window to close it
 - Optional Vim-style H J K L navigation, or home row keys A S D F G J K L ; to pick (either one turns off type to filter)
 - ⇧⌘W closes the selected window, ⇧⌘Q quits its app, ⇧⌘H hides it (plain ⌘W / ⌘Q / ⌘H in sticky mode or with type to filter off; ⌘H stays ⇧⌘H with Vim navigation)
 - ↵ commits, Esc cancels, ⌘, opens Settings
@@ -99,7 +100,7 @@ Built-in. Daily background check, which you can turn off in Settings → General
 brew uninstall --cask Sanyam-G/switch/switch
 ```
 
-Or quit Switch and drag `Switch.app` from `/Applications` to the Trash.
+Add `--zap` to also remove Switch's settings. Or quit Switch and drag `Switch.app` from `/Applications` to the Trash, then remove it from System Settings → Privacy & Security → Accessibility and Screen Recording.
 
 ## Roadmap
 
