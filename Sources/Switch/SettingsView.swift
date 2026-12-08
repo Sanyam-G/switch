@@ -40,6 +40,9 @@ struct SettingsView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(minWidth: 500, maxWidth: .infinity, minHeight: 400, maxHeight: .infinity)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            model.refreshLoginItem()
+        }
     }
 
     private var tabBar: some View {
@@ -74,7 +77,7 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 26) {
                 section("Startup") {
                     toggleRow("Launch Switch at login",
-                              "Run automatically when you sign in to your Mac.",
+                              model.loginItemNote ?? "Run automatically when you sign in to your Mac.",
                               Binding(get: { model.launchAtLogin }, set: { model.setLaunchAtLogin($0) }))
                 }
 
