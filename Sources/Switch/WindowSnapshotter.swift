@@ -5,7 +5,8 @@ actor WindowSnapshotter {
     static let shared = WindowSnapshotter()
 
     private var cache: [CGWindowID: NSImage] = [:]
-    private var inFlight: Set<CGWindowID> = []
+    /// Windows being captured, each with the calls waiting for its image.
+    private var inFlight: [CGWindowID: [CheckedContinuation<NSImage?, Never>]] = [:]
     private var shareableContent: SCShareableContent?
     private var shareableContentAt: Date = .distantPast
     private var shareableContentTask: Task<SCShareableContent?, Never>?
@@ -40,14 +41,35 @@ actor WindowSnapshotter {
         guard !Task.isCancelled else { outcome = "cancelled"; return cache[id] }
         // Services start without Screen Recording now (#198); skip captures that would come back blank.
         guard CGPreflightScreenCaptureAccess() else { return nil }
-        if inFlight.contains(id) { return nil }
-        inFlight.insert(id)
-        defer { inFlight.remove(id) }
+        // Another call is capturing this window: wait for its image rather than capture it twice.
+        if inFlight[id] != nil {
+            outcome = "joined"
+            return await withCheckedContinuation { inFlight[id, default: []].append($0) }
+        }
+        inFlight[id] = []
+        let img = await capture(id, outcome: &outcome)
+        for waiter in inFlight.removeValue(forKey: id) ?? [] { waiter.resume(returning: img) }
+        return img
+    }
 
-        // Sharing state none = DRM or a window that opted out; the capture attempts are what players detect and block on.
-        if !isShareable(id) { return nil }
+    private func capture(_ id: CGWindowID, outcome: inout String) async -> NSImage? {
+        // The actor suspends while it waits here, so cache hits and other windows' bookkeeping never queue behind a capture.
+        await acquireCaptureSlot()
+        guard !Task.isCancelled else {
+            releaseCaptureSlot()
+            outcome = "cancelled"
+            return cache[id]
+        }
+        let captured = await Self.offActor { () -> (shareable: Bool, image: CGImage?) in
+            // Sharing state none = DRM or a window that opted out; the capture attempts are what players detect and block on.
+            guard Self.isShareable(id) else { return (false, nil) }
+            return (true, Self.captureViaCG(id: id))
+        }
+        releaseCaptureSlot()
+        guard captured.shareable else { return nil }
 
-        if let img = captureViaCG(id: id) {
+        if let cg = captured.image {
+            let img = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
             cache[id] = img
             outcome = "cg"
             return img
@@ -60,6 +82,36 @@ actor WindowSnapshotter {
         }
         outcome = "failed"
         return nil
+    }
+
+    /// CG captures at once. Each blocks a thread for a WindowServer round trip and a resample, so a refresh
+    /// round over every window shouldn't take every core.
+    private static let maxConcurrentCaptures = 4
+    private var capturesRunning = 0
+    private var captureWaiters: [CheckedContinuation<Void, Never>] = []
+
+    private func acquireCaptureSlot() async {
+        if capturesRunning < Self.maxConcurrentCaptures {
+            capturesRunning += 1
+            return
+        }
+        // The releasing capture hands its slot straight to the next waiter, so the count stays put.
+        await withCheckedContinuation { captureWaiters.append($0) }
+    }
+
+    private func releaseCaptureSlot() {
+        if captureWaiters.isEmpty {
+            capturesRunning -= 1
+        } else {
+            captureWaiters.removeFirst().resume()
+        }
+    }
+
+    /// Runs blocking CG work on a global queue, not the actor or the shared concurrency pool.
+    private nonisolated static func offActor<T>(_ work: @escaping () -> T) async -> T {
+        await withCheckedContinuation { cont in
+            DispatchQueue.global(qos: .userInitiated).async { cont.resume(returning: work()) }
+        }
     }
 
     private func captureViaSCK(id: CGWindowID) async -> NSImage? {
@@ -82,7 +134,7 @@ actor WindowSnapshotter {
         }
     }
 
-    private nonisolated func isShareable(_ id: CGWindowID) -> Bool {
+    private nonisolated static func isShareable(_ id: CGWindowID) -> Bool {
         guard let list = CGWindowListCopyWindowInfo([.optionIncludingWindow], id) as? [[String: Any]],
               let sharing = list.first?[kCGWindowSharingState as String] as? Int else {
             return true
@@ -90,7 +142,7 @@ actor WindowSnapshotter {
         return sharing != 0
     }
 
-    private nonisolated func captureViaCG(id: CGWindowID) -> NSImage? {
+    private nonisolated static func captureViaCG(id: CGWindowID) -> CGImage? {
         // CGWindowListCreateImage is deprecated in 14+ but the only path for off-Space windows.
         let interval = Perf.begin("CG capture")
         var source = (w: 0, h: 0), output = (w: 0, h: 0)
@@ -105,13 +157,13 @@ actor WindowSnapshotter {
         }
         source = (cg.width, cg.height)
         guard cg.width > 0, cg.height > 0 else { return nil }
-        let scale = Self.thumbScale(CGSize(width: cg.width, height: cg.height))
+        let scale = thumbScale(CGSize(width: cg.width, height: cg.height))
         let w = max(1, Int(CGFloat(cg.width) * scale)), h = max(1, Int(CGFloat(cg.height) * scale))
         guard scale < 1, let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
                                              space: CGColorSpaceCreateDeviceRGB(),
                                              bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue) else {
             output = source
-            return NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+            return cg
         }
         let resample = Perf.begin("Resample")
         ctx.interpolationQuality = .high
@@ -120,7 +172,7 @@ actor WindowSnapshotter {
         Perf.end("Resample", resample)
         guard let small = made else { return nil }
         output = (w, h)
-        return NSImage(cgImage: small, size: NSSize(width: w, height: h))
+        return small
     }
 
     // Tiles top out at 300pt tall, 600px on Retina; a full-size bitmap per window
