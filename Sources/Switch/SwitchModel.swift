@@ -388,7 +388,8 @@ final class SwitchModel: ObservableObject {
             Task { @MainActor in
                 guard let self, self.refreshTask == nil else { return }
                 guard SwitchPreferences.shared.showThumbnails else { return }
-                let ws = self.windows.filter { !$0.isWindowless }
+                // Minimized windows and hidden apps can't repaint; they keep the thumbnail the open fetched.
+                let ws = self.windows.filter { !$0.isWindowless && !$0.isMinimized && !$0.isHidden }
                 guard !ws.isEmpty, self.visible else { return }
                 self.refreshRound &+= 1
                 let round = self.refreshRound
