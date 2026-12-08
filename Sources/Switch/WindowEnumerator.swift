@@ -16,11 +16,8 @@ struct WindowInfo: Identifiable, Hashable {
     var isFullscreenSpace: Bool = false
     var isWindowless: Bool = false
     var bundleID: String?
-
-    /// Drawn by a helper for another app, like Steam's (#206).
-    var isHosted: Bool {
-        bundleID != nil && NSRunningApplication(processIdentifier: pid)?.bundleIdentifier != bundleID
-    }
+    /// Drawn by a helper for another app, like Steam's (#206). Set by the sweep, so reading it costs no LaunchServices lookup.
+    var isHosted = false
 
     func isPinned(in pinned: Set<String>) -> Bool {
         bundleID.map { pinned.contains($0) } ?? false
@@ -68,7 +65,7 @@ enum WindowEnumerator {
     }
 
     // Read once per sweep, not once per CGWindowList pass.
-    private struct Sweep {
+    private final class Sweep {
         // Without Screen Recording every CG title is empty, so emptiness is no ghost signal (#106).
         let titlesReliable = CGPreflightScreenCaptureAccess()
         let stageManager = UserDefaults(suiteName: "com.apple.WindowManager")?.bool(forKey: "GloballyEnabled") ?? false
@@ -80,6 +77,17 @@ enum WindowEnumerator {
                 .filter { $0.bundleIdentifier.map(blacklist.contains) == true }
                 .map(\.processIdentifier))
         }()
+        /// One LaunchServices lookup per process, not one per window.
+        private var owners: [pid_t: (app: NSRunningApplication?, host: NSRunningApplication?)] = [:]
+
+        func owner(of pid: pid_t) -> (app: NSRunningApplication?, host: NSRunningApplication?) {
+            if let known = owners[pid] { return known }
+            let app = NSRunningApplication(processIdentifier: pid)
+            let host = app?.bundleIdentifier.flatMap { hostedHelpers[$0] }
+                .flatMap { NSRunningApplication.runningApplications(withBundleIdentifier: $0).first }
+            owners[pid] = (app, host)
+            return (app, host)
+        }
     }
 
     struct FullSnapshot {
@@ -401,7 +409,8 @@ enum WindowEnumerator {
                 title: detail,
                 spaceID: sid,
                 isFullscreenSpace: info?.isFullscreen ?? false,
-                bundleID: target.bundleID
+                bundleID: target.bundleID,
+                isHosted: target.isHosted
             )
         }
     }
@@ -446,9 +455,7 @@ enum WindowEnumerator {
             guard let id = d[kCGWindowNumber as String] as? CGWindowID else { continue }
             guard let pid = d[kCGWindowOwnerPID as String] as? pid_t else { continue }
             if skipApps.contains(appName) { continue }
-            let app = NSRunningApplication(processIdentifier: pid)
-            let host = app?.bundleIdentifier.flatMap { hostedHelpers[$0] }
-                .flatMap { NSRunningApplication.runningApplications(withBundleIdentifier: $0).first }
+            let (app, host) = sweep.owner(of: pid)
             // Menu-bar and helper processes stay out unless the user lists them (#63, #196).
             if host == nil && (isHelperProcess(appName) || app?.activationPolicy != .regular)
                 && !SwitchPreferences.isIncluded(appName, in: sweep.includedAppNames) { continue }
@@ -470,7 +477,8 @@ enum WindowEnumerator {
                 bounds: bounds,
                 title: title,
                 isHidden: app?.isHidden == true,
-                bundleID: owner?.bundleIdentifier
+                bundleID: owner?.bundleIdentifier,
+                isHosted: host != nil
             ))
         }
         return out
