@@ -479,7 +479,7 @@ struct SettingsView: View {
                         if let icon = app.icon {
                             Image(nsImage: icon)
                         }
-                        Text(app.localizedName ?? app.bundleIdentifier ?? "—")
+                        Text(app.localizedName ?? app.bundleIdentifier ?? "")
                     }
                 }
             } label: {
