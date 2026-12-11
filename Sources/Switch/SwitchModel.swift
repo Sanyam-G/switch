@@ -133,6 +133,7 @@ final class SwitchModel: ObservableObject {
         firstThumbnailLogged = false
         armGeneration &+= 1
         let gen = armGeneration
+        WindowFocuser.cancelLanding()
         self.mode = style.mode
         stickySession = style.sticky
         currentSpaceOnly = style.currentSpaceOnly

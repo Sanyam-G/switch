@@ -363,7 +363,7 @@ enum WindowEnumerator {
         return drop
     }
 
-    private static func spaces(of id: CGWindowID, cid: CGSConnectionID) -> [Int] {
+    static func spaces(of id: CGWindowID, cid: CGSConnectionID) -> [Int] {
         CGSCopySpacesForWindows(cid, 7, [NSNumber(value: id)] as CFArray)?.takeRetainedValue() as? [Int] ?? []
     }
 
