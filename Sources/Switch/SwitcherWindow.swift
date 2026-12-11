@@ -5,6 +5,9 @@ import SwiftUI
 final class SwitcherWindow: NSPanel {
     private let model: SwitchModel
     private var resizeSink: AnyCancellable?
+    private let outline = WindowOutline()
+    private var outlineSink: AnyCancellable?
+    private var outlineRecheckSink: AnyCancellable?
 
     init(model: SwitchModel) {
         self.model = model
@@ -39,6 +42,40 @@ final class SwitcherWindow: NSPanel {
                 guard let self, self.isVisible else { return }
                 self.layout(on: self.screen)
             }
+        // Published before the change lands, so read the selection a pass later, like the view does.
+        outlineSink = model.$selected.map { _ in }
+            .merge(with: model.$windows.map { _ in }, model.$filterText.map { _ in },
+                   SwitchPreferences.shared.objectWillChange.map { _ in })
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] in
+                guard let self, self.isVisible else { return }
+                self.updateOutline()
+            }
+        // A window zoomed or minimized from the picker, a Space change or a display change under an open picker
+        // moves what the outline marks without touching the list.
+        outlineRecheckSink = model.pickerResizedWindow
+            .handleEvents(receiveOutput: { [weak self] in if $0.minimized { self?.outline.windowMinimized($0.id) } })
+            .map { _ in }
+            .merge(with: NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.activeSpaceDidChangeNotification).map { _ in },
+                   NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification).map { _ in })
+            .sink { [weak self] in self?.recheckOutline() }
+    }
+
+    /// Again once the zoom or Space animation has run, which the window server reports as it goes.
+    private func recheckOutline() {
+        guard isVisible, SwitchPreferences.shared.outlineSelectedWindow else { return }
+        for delay in [0.0, 0.3, 0.7] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self, self.isVisible else { return }
+                self.updateOutline()
+            }
+        }
+    }
+
+    /// Off (the default), a selection change costs only this check.
+    private func updateOutline() {
+        guard SwitchPreferences.shared.outlineSelectedWindow, model.mode != .spaces else { return outline.hide() }
+        outline.show(model.selectedWindow)
     }
 
     override var canBecomeKey: Bool { false }
@@ -92,6 +129,7 @@ final class SwitcherWindow: NSPanel {
         // Again, for a list, setting or screen that changed since prepare().
         layout(on: model.panelScreen())
         orderFrontRegardless()
+        updateOutline()
         Perf.end("Present", interval)
         if Perf.on {
             // Main gets here after this pass of the run loop, whose Core Animation commit lays out the first frame.
@@ -101,6 +139,7 @@ final class SwitcherWindow: NSPanel {
 
     func dismiss() {
         orderOut(nil)
+        outline.hide()
     }
 
     /// The box, in points, every layout the current settings allow fits a thumbnail inside.

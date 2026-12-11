@@ -261,6 +261,10 @@ struct SettingsView: View {
                           "Finder is listed only while it has a window.",
                           $prefs.hideWindowlessFinder)
                     .inert(!prefs.includeWindowlessApps)
+                Divider().opacity(0.4)
+                toggleRow("Outline the selected window",
+                          "Draw a border in the accent color around the selected window on screen. Not for windows on other Spaces, minimized windows or hidden apps.",
+                          $prefs.outlineSelectedWindow)
             }
         }
     }
