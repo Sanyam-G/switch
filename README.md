@@ -102,6 +102,10 @@ brew uninstall --cask Sanyam-G/switch/switch
 
 Add `--zap` to also remove Switch's settings. Or quit Switch and drag `Switch.app` from `/Applications` to the Trash, then remove it from System Settings → Privacy & Security → Accessibility and Screen Recording.
 
+## Reporting a bug
+
+Click Copy diagnostics in the menu bar menu or in Settings → About, then paste it into the issue. It copies Switch's version, your macOS version, whether Accessibility and Screen Recording are granted, the state of Switch's keyboard hook, how many displays and Spaces you have, and Switch's recent log lines. It never includes window titles or what you typed, and nothing leaves your Mac until you paste it. On a version without the button, give the version from About and your macOS version.
+
 ## Roadmap
 
 [switch-dev.sanyamgarg.com/development](https://switch-dev.sanyamgarg.com/development/).
