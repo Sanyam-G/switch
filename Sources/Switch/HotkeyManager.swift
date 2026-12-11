@@ -67,6 +67,8 @@ final class HotkeyManager {
     /// (remote control, keyboard sharing) or rewrote its flags (a modifier remapper's tap). checkArm doesn't
     /// go by that state for such an arm.
     private var armedUntracked = false
+    /// Main thread only: the arm age logLongArm last wrote a line at.
+    private var longArmLoggedAt = 0
     private var advanced = false
     private var lastShift = false
     /// Shift's press stepped back and nothing else followed yet, so a key now makes it a chord to undo (#199).
@@ -172,6 +174,7 @@ final class HotkeyManager {
         stateLock.unlock()
         dropTap()
         Self.log.error("event tap thread stopped responding, restarting it")
+        Diagnostics.count(.tapThreadRestarted)
         // The old thread may still hold a press the new tap never saw released.
         clearArmed()
         onCancel?()
@@ -349,7 +352,16 @@ final class HotkeyManager {
 
     /// Does nothing in a background user session; setSessionActive reinstalls on the way back.
     private func reinstallIfNeeded() {
-        if sessionActive && !tapIsLive { reload() }
+        guard sessionActive, !tapIsLive else { return }
+        stateLock.lock()
+        let missing = tap == nil
+        stateLock.unlock()
+        // With Accessibility off there is no tap on purpose (syncTap); that isn't a repair.
+        if AXIsProcessTrusted() {
+            Self.log.notice("event tap \(missing ? "missing" : "disabled", privacy: .public), reinstalling it")
+            Diagnostics.count(.tapReinstalled)
+        }
+        reload()
     }
 
     private func installTap() {
@@ -372,6 +384,7 @@ final class HotkeyManager {
             userInfo: info
         ) else {
             Self.log.error("failed to create event tap")
+            Diagnostics.count(.tapCreateFailed)
             return
         }
         let src = CFMachPortCreateRunLoopSource(nil, tap, 0)
@@ -389,11 +402,14 @@ final class HotkeyManager {
         }
         CFRunLoopAddSource(CFRunLoopGetCurrent(), src, .commonModes)
         CGEvent.tapEnable(tap: tap, enable: true)
+        Self.log.notice("event tap installed, enabled \(CGEvent.tapIsEnabled(tap: tap))")
+        Diagnostics.count(.tapInstalled)
     }
 
     private func handle(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             Self.log.error("macOS disabled the event tap by \(type == .tapDisabledByTimeout ? "timeout" : "user input", privacy: .public)")
+            Diagnostics.count(type == .tapDisabledByTimeout ? .tapDisabledByTimeout : .tapDisabledByUserInput)
             stateLock.lock()
             let tap = self.tap
             stateLock.unlock()
@@ -662,6 +678,7 @@ final class HotkeyManager {
                 if Perf.on, let tookKeyAt {
                     Perf.signposter.emitEvent("Key to main", "\(Int(Date().timeIntervalSince(tookKeyAt) * 1_000_000)) us")
                 }
+                Self.log.notice("armed \(String(describing: effective.mode), privacy: .public), sticky \(effective.sticky), reverse \(effective.reverse), current Space only \(effective.currentSpaceOnly), current display only \(effective.currentDisplayOnly)")
                 $0.onArm?(effective)
             } else {
                 $0.onAdvance?(shift, isRepeat)
@@ -673,6 +690,29 @@ final class HotkeyManager {
         stateLock.lock()
         defer { stateLock.unlock() }
         return armedBinding != nil
+    }
+
+    /// Keys the picker took since the last arm. Counts keys, never which (#211).
+    var keysTakenThisArm: Int {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return keysWhileArmed
+    }
+
+    struct DiagnosticsState {
+        let installed: Bool
+        let enabled: Bool
+        let armed: Bool
+        let suspended: Bool
+    }
+
+    /// For Copy diagnostics.
+    var diagnosticsState: DiagnosticsState {
+        stateLock.lock()
+        let tap = self.tap, armed = armedBinding != nil, suspended = self.suspended
+        stateLock.unlock()
+        return DiagnosticsState(installed: tap != nil, enabled: tap.map { CGEvent.tapIsEnabled(tap: $0) } ?? false,
+                                armed: armed, suspended: suspended)
     }
 
     private func clearArmedLocked() {
@@ -703,6 +743,11 @@ final class HotkeyManager {
 
     static func logDisarm(_ reason: DisarmReason) {
         log.error("letting go of the hotkey: \(reason.rawValue, privacy: .public)")
+        switch reason {
+        case .keyWithoutModifier, .modifierUp, .sessionUp, .hardwareUp: Diagnostics.count(.missedRelease)
+        case .mainStalled: Diagnostics.count(.mainStalled)
+        case .stickyHidden, .noPicker: break
+        }
     }
 
     /// Main thread, every second while the picker is open and armed. Lets go of an arm whose release never
@@ -731,19 +776,24 @@ final class HotkeyManager {
     }
 
     /// Main thread, every second while armed. Says why a long arm hasn't ended; counts keys, never which (#211).
+    /// Every 5 s for the first minute, then every minute: Copy diagnostics keeps only the last 200 lines,
+    /// and a stuck arm must not push out the lines that show how it started.
     func logLongArm(orderedIn: Bool, unoccluded: Bool) {
         stateLock.lock()
         let age = armedAt.map { Int(Date().timeIntervalSince($0)) } ?? 0
         let sticky = armedSticky, keys = keysWhileArmed, untracked = armedUntracked
         let need = armedBinding?.cgFlags.rawValue ?? 0
         stateLock.unlock()
-        guard age >= 5, age % 5 == 0 else { return }
+        guard age >= 5 else { longArmLoggedAt = 0; return }
+        guard age < longArmLoggedAt || age - longArmLoggedAt >= (age < 60 ? 5 : 60) else { return }
+        longArmLoggedAt = age
         let session = CGEventSource.flagsState(.combinedSessionState).rawValue
         let hardware = CGEventSource.flagsState(.hidSystemState).rawValue
         Self.log.notice("armed \(age, privacy: .public)s, sticky \(sticky, privacy: .public), keyboard untracked \(untracked, privacy: .public), panel ordered in \(orderedIn, privacy: .public), on screen \(unoccluded, privacy: .public), keys taken \(keys, privacy: .public), needs \(need, format: .hex, privacy: .public), session \(session, format: .hex, privacy: .public), hardware \(hardware, format: .hex, privacy: .public)")
     }
 
     func setSuspended(_ value: Bool) {
+        Self.log.notice("hotkeys \(value ? "paused" : "resumed", privacy: .public) for shortcut recording")
         stateLock.lock()
         suspended = value
         if value { clearArmedLocked() }

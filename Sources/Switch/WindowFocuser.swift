@@ -7,7 +7,8 @@ enum WindowFocuser {
     /// Bumped by every pick and by the picker opening: a landing check from an earlier pick must not
     /// switch Space or activate anything under an open picker. Main thread only.
     private static var landingGen = 0
-    /// Cross-Space picks only: one line per pick and one per landing check, so a #217 log shows each step.
+    /// Which path a focus took and whether it raised, plus one line per cross-Space landing check (#217).
+    /// Never the window's title or app.
     static let log = Logger(subsystem: "com.sanyamgarg.switch", category: "focus")
 
     /// `bringHere` pulls a desktop window from another Space into this one;
@@ -25,6 +26,7 @@ enum WindowFocuser {
             } else {
                 app?.activate(options: [])
             }
+            log.notice("windowless app, opening it")
             return
         }
         let frontAtPick = window.isCrossSpace ? NSWorkspace.shared.frontmostApplication?.processIdentifier : nil
@@ -60,11 +62,13 @@ enum WindowFocuser {
         let appAX = AXUIElementCreateApplication(window.pid)
         var raised = false
         var element: AXUIElement?
+        var path = "no matching element"
         // The sweep cached this window's own element. While it still answers with this id it is the element the
         // window list would match, so it gets the one raise the full path would make; a busy app isn't asked twice.
         if let cached = AXHelpers.cachedElement(for: window) {
             element = cached
             let raiseInterval = Perf.begin("Raise")
+            path = "cached element"
             raised = raise(cached, in: appAX)
             if let raiseInterval { Perf.signposter.endInterval("Raise", raiseInterval, "cached, raised \(raised)") }
             recheck(cached, in: appAX, for: window)
@@ -78,6 +82,7 @@ enum WindowFocuser {
             if let target = match {
                 element = target
                 let raiseInterval = Perf.begin("Raise")
+                path = "window list match"
                 raised = raise(target, in: appAX)
                 if let raiseInterval { Perf.signposter.endInterval("Raise", raiseInterval, "raised \(raised)") }
                 if AXHelpers.windowID(of: target) == window.id { recheck(target, in: appAX, for: window) }
@@ -91,13 +96,16 @@ enum WindowFocuser {
             menuPressed = focusViaWindowMenu(window)
             Perf.end("Window menu", menuInterval)
         }
+        if !window.isCrossSpace {
+            log.notice("via \(path, privacy: .public), raised \(raised, privacy: .public), full screen \(window.isFullscreenSpace, privacy: .public)")
+        }
 
         cooperativeActivate(app)
 
         if window.isCrossSpace {
             let movedText = moved.map { $0 ? "yes" : "no effect" } ?? "not tried"
             let menuText = menuPressed.map { $0 ? "pressed" : "no unique item" } ?? "not tried"
-            log.notice("cross-Space pick: window \(window.id, privacy: .public) pid \(window.pid, privacy: .public), fullscreen Space \(window.isFullscreenSpace, privacy: .public), moved here \(movedText, privacy: .public), app already frontmost \(frontAtPick == window.pid, privacy: .public), element \(element != nil, privacy: .public), raised \(raised, privacy: .public), window menu \(menuText, privacy: .public)")
+            log.notice("cross-Space pick: window \(window.id, privacy: .public) pid \(window.pid, privacy: .public), fullscreen Space \(window.isFullscreenSpace, privacy: .public), moved here \(movedText, privacy: .public), app already frontmost \(frontAtPick == window.pid, privacy: .public), via \(path, privacy: .public), raised \(raised, privacy: .public), window menu \(menuText, privacy: .public)")
             let steps = LandingStep.plan(skyLight: SkyLight.available, windowMenuTried: menuPressed != nil)
             checkLanding(window, element: element, frontAtPick: frontAtPick, steps: steps[...])
         }
@@ -126,7 +134,10 @@ enum WindowFocuser {
             guard gen == focusGen,
                   NSWorkspace.shared.frontmostApplication?.processIdentifier == window.pid else { return }
             let focused = AXHelpers.attribute(kAXFocusedWindowAttribute, of: appAX).flatMap { AXHelpers.windowID(of: $0 as! AXUIElement) }
-            if focused != window.id { raise(target, in: appAX) }
+            if focused != window.id {
+                log.notice("the app brought another window forward after activating, raising again")
+                raise(target, in: appAX)
+            }
         }
     }
 
