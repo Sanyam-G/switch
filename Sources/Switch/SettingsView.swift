@@ -7,12 +7,15 @@ private enum SettingsTab: String, SettingChoice {
 
 /// The card behind a group of settings rows, also used by the Permissions rows.
 struct SettingsRowBackground: View {
+    @Environment(\.colorScheme) private var scheme
+
     var body: some View {
+        // The light window is white, the same as controlBackgroundColor, so a light card is tinted and outlined instead.
         RoundedRectangle(cornerRadius: 10, style: .continuous)
-            .fill(Color(nsColor: .controlBackgroundColor).opacity(0.5))
+            .fill(scheme == .dark ? Color(nsColor: .controlBackgroundColor).opacity(0.5) : Color.black.opacity(0.025))
             .overlay(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .stroke(Color.primary.opacity(0.06), lineWidth: 1)
+                    .stroke(Color.primary.opacity(scheme == .dark ? 0.06 : 0.09), lineWidth: 1)
             )
     }
 }
@@ -26,6 +29,9 @@ struct SettingsView: View {
     @State private var draggedApp: String?
     @State private var openWindows: [WindowInfo] = []
     @State private var confirmHotkeyReset = false
+    /// Outside conditions some rows depend on, read when Settings opens and whenever Switch comes forward.
+    @State private var screenRecordingGranted = CGPreflightScreenCaptureAccess()
+    @State private var displayCount = NSScreen.screens.count
 
     var body: some View {
         VStack(spacing: 0) {
@@ -46,6 +52,10 @@ struct SettingsView: View {
         .frame(minWidth: 500, maxWidth: .infinity, minHeight: 420, maxHeight: .infinity)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             model.refreshLoginItem()
+            screenRecordingGranted = CGPreflightScreenCaptureAccess()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in
+            displayCount = NSScreen.screens.count
         }
     }
 
@@ -55,14 +65,15 @@ struct SettingsView: View {
                 Button {
                     tab = t
                 } label: {
+                    // The selected label stays .primary: light accents like peach are too faint as text on white.
                     Text(t.label)
                         .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(tab == t ? prefs.accent.color : .secondary)
+                        .foregroundStyle(tab == t ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
                         .padding(.horizontal, 14)
                         .padding(.vertical, 7)
                         .background(
                             RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(tab == t ? prefs.accent.color.opacity(0.14) : Color.clear)
+                                .fill(tab == t ? prefs.accent.color.opacity(0.22) : Color.clear)
                         )
                 }
                 .buttonStyle(.plain)
@@ -70,7 +81,8 @@ struct SettingsView: View {
             }
             Spacer()
         }
-        .padding(.horizontal, 16)
+        // Same inset as the cards below, so the first tab lines up with them.
+        .padding(.horizontal, 24)
         .padding(.vertical, 10)
     }
 
@@ -278,11 +290,17 @@ struct SettingsView: View {
     private var displaysSection: some View {
         section("Displays") {
             group {
-                row(title: "Show picker on",
-                    detail: "Mouse: the screen under the cursor. Active: the screen with the frontmost app's window. Primary: your main display.") {
+                // Once for the section: all three rows only matter with a second display.
+                if displayCount < 2 {
+                    noteLine("Only one display is connected, so these settings have no effect for now.")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(14)
+                    rowDivider
+                }
+                wideRow(title: "Show picker on",
+                        detail: "Mouse: the screen under the cursor. Active: the screen with the frontmost app's window. Primary: your main display.") {
                     // Untitled: the row names it for VoiceOver, which would otherwise read the title twice.
                     segmented("", $prefs.pickerDisplay)
-                        .frame(width: 190)
                 }
                 rowDivider
                 toggleRow("Only windows on the picker's display",
@@ -632,18 +650,24 @@ struct SettingsView: View {
                         rowDivider
                         toggleRow("Show thumbnails",
                                   "Capture window previews. Turn off to run without Screen Recording.",
-                                  $prefs.showThumbnails)
+                                  $prefs.showThumbnails,
+                                  note: !prefs.showThumbnails ? nil
+                                      : !screenRecordingGranted ? "Screen Recording isn't allowed, so the picker shows app icons. See Permissions."
+                                      : prefs.verticalList && !prefs.verticalShowPreview ? Note.listPreview : nil)
                         rowDivider
+                        // A note, not greyed out: Show stoplights under Vertical mode needs this one on.
                         toggleRow("Show stoplights on thumbnails",
                                   "Red, yellow and green buttons to close, minimize or zoom each window.",
                                   $prefs.showStoplights,
-                                  off: prefs.disableMouse ? Off.keyboardOnly : nil)
+                                  off: prefs.disableMouse ? Off.keyboardOnly : nil,
+                                  note: prefs.showStoplights && prefs.verticalList && !prefs.verticalShowStoplights ? Note.listStoplights : nil)
                         rowDivider
                         toggleRow("Show quit button",
                                   "A purple button next to the stoplights that quits the window's app.",
                                   $prefs.showQuitButton,
                                   off: prefs.disableMouse ? Off.keyboardOnly
-                                      : prefs.showStoplights ? nil : Off.stoplights)
+                                      : !prefs.showStoplights ? Off.stoplights
+                                      : prefs.verticalList && !prefs.verticalShowStoplights ? Off.listStoplights : nil)
                         rowDivider
                         toggleRow("Show hint strip",
                                   "Keyboard shortcut hints at the bottom of the picker.",
@@ -739,23 +763,23 @@ struct SettingsView: View {
         static let thumbnails = "Needs Show thumbnails on."
         static let listOnly = "Applies only with Vertical list on."
         static let gridOnly = "Not used by the vertical list."
+        static let listStoplights = "The vertical list needs Show stoplights on, under Vertical mode."
     }
 
-    /// `shown` is the current value with its unit, in a fixed column before the slider.
+    /// Why a setting that still matters may not show right now. The row stays live.
+    private enum Note {
+        static let listPreview = "The vertical list shows them only with Show preview on, under Vertical mode."
+        static let listStoplights = "The vertical list shows them only with Show stoplights on, under Vertical mode."
+    }
+
+
+    /// `shown` is the current value with its unit, at the trailing end of the title line; the slider takes the row's width.
     private func sliderRow(_ title: String, _ detail: String, shown: String,
                            value: Binding<Double>, in range: ClosedRange<Double>, step: Double,
                            off: String? = nil) -> some View {
-        row(title: title, detail: detail, off: off) {
-            Text(shown)
-                .font(.system(size: 11))
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .frame(width: 52, alignment: .trailing)
-                .accessibilityHidden(true)
+        wideRow(title: title, detail: detail, value: shown, off: off) {
             slider(value: value, in: range, step: step)
                 .labelsHidden()
-                .frame(width: 140)
                 .tint(prefs.accent.color)
                 .accessibilityValue(shown)
         }
@@ -827,36 +851,75 @@ struct SettingsView: View {
     }
 
     /// Title and detail, with the control on the right. VoiceOver reads the row as its control,
-    /// with the detail as the hint. A non-nil `off` greys the row out and says why underneath.
-    private func row<Trailing: View>(title: String, detail: String, off: String? = nil,
+    /// with the detail as the hint. A non-nil `off` greys the row out and says why underneath;
+    /// a `note` says why it may not show right now and leaves the row as it is.
+    private func row<Trailing: View>(title: String, detail: String, off: String? = nil, note: String? = nil,
                                      @ViewBuilder trailing: () -> Trailing) -> some View {
         HStack(alignment: .center, spacing: 14) {
-            VStack(alignment: .leading, spacing: 5) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(title).font(.system(size: 13, weight: .medium))
-                    caption(detail)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .opacity(off == nil ? 1 : 0.5)
-                if let off {
-                    Label {
-                        Text(off).fixedSize(horizontal: false, vertical: true)
-                    } icon: {
-                        Image(systemName: "info.circle")
-                    }
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                }
-            }
-            .accessibilityHidden(true)
+            rowText(title: title, detail: detail, off: off, note: note)
             Spacer(minLength: 8)
             trailing()
                 .disabled(off != nil)
                 .opacity(off == nil ? 1 : 0.5)
                 .accessibilityLabel(title)
-                .accessibilityHint(off.map { "\(detail) \($0)" } ?? detail)
+                .accessibilityHint(rowHint(detail, off ?? note))
         }
         .padding(14)
+    }
+
+    /// For controls that need the width (sliders, segmented choices): the control sits under the text,
+    /// so the detail isn't squeezed into a narrow column. `value` shows at the end of the title line.
+    private func wideRow<Control: View>(title: String, detail: String, value: String? = nil,
+                                        off: String? = nil, note: String? = nil,
+                                        @ViewBuilder control: () -> Control) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 14) {
+                rowText(title: title, detail: detail, off: off, note: note)
+                Spacer(minLength: 8)
+                if let value {
+                    Text(value)
+                        .font(.system(size: 12, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .opacity(off == nil ? 1 : 0.5)
+                        .accessibilityHidden(true)
+                }
+            }
+            control()
+                .disabled(off != nil)
+                .opacity(off == nil ? 1 : 0.5)
+                .accessibilityLabel(title)
+                .accessibilityHint(rowHint(detail, off ?? note))
+        }
+        .padding(14)
+    }
+
+    private func rowText(title: String, detail: String, off: String?, note: String?) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.system(size: 13, weight: .medium))
+                caption(detail)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .opacity(off == nil ? 1 : 0.5)
+            if let reason = off ?? note { noteLine(reason) }
+        }
+        .accessibilityHidden(true)
+    }
+
+    private func noteLine(_ text: String) -> some View {
+        Label {
+            Text(text).fixedSize(horizontal: false, vertical: true)
+        } icon: {
+            Image(systemName: "info.circle")
+        }
+        .font(.system(size: 11))
+        .foregroundStyle(.secondary)
+    }
+
+    private func rowHint(_ detail: String, _ reason: String?) -> String {
+        reason.map { "\(detail) \($0)" } ?? detail
     }
 
     private func caption(_ text: String) -> some View {
@@ -868,7 +931,7 @@ struct SettingsView: View {
     private func emptyNote(_ text: String) -> some View {
         Text(text)
             .font(.system(size: 11))
-            .foregroundStyle(.tertiary)
+            .foregroundStyle(.secondary)
     }
 
     private func removeButton(_ label: String, action: @escaping () -> Void) -> some View {
@@ -880,8 +943,9 @@ struct SettingsView: View {
         .accessibilityLabel(label)
     }
 
-    private func toggleRow(_ title: String, _ detail: String, _ isOn: Binding<Bool>, off: String? = nil) -> some View {
-        row(title: title, detail: detail, off: off) {
+    private func toggleRow(_ title: String, _ detail: String, _ isOn: Binding<Bool>, off: String? = nil,
+                           note: String? = nil) -> some View {
+        row(title: title, detail: detail, off: off, note: note) {
             Toggle(title, isOn: isOn)
                 .labelsHidden().toggleStyle(.switch)
                 .tint(prefs.accent.color)
