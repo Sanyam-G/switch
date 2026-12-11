@@ -5,6 +5,8 @@
 //   build/display-holder/holder capture|shield|float|overlay [seconds, default 20]
 //
 // capture: captures the display and draws at the shielding level, like an SDL game in exclusive fullscreen.
+//          Like a game, it lets go of the display when hidden and takes it back when shown again. A process that
+//          keeps its capture while hidden keeps the display black, and no window switcher can get past that.
 // shield:  a borderless window at the shielding level, no capture.
 // float:   a borderless floating window over the whole display.
 // overlay: a click-through dimmer from an accessory app. Switch must leave this one alone.
@@ -41,11 +43,20 @@ if mode != "overlay" {
     window.contentView?.addSubview(label)
 }
 window.orderFrontRegardless()
+if mode == "capture" {
+    NotificationCenter.default.addObserver(forName: NSApplication.didHideNotification, object: nil, queue: .main) { _ in
+        CGDisplayRelease(display)
+        print("hidden: released the display")
+    }
+    NotificationCenter.default.addObserver(forName: NSApplication.didUnhideNotification, object: nil, queue: .main) { _ in
+        print(CGDisplayCapture(display) == .success ? "shown: captured the display again" : "shown: could not capture the display")
+    }
+}
 app.activate()
 print("holder \(mode), pid \(ProcessInfo.processInfo.processIdentifier), quits in \(Int(seconds)) s")
 
 DispatchQueue.main.asyncAfter(deadline: .now() + seconds) {
-    if mode == "capture" { CGDisplayRelease(display) }
+    if mode == "capture", !app.isHidden { CGDisplayRelease(display) }
     exit(0)
 }
 app.run()

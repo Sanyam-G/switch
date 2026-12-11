@@ -34,6 +34,17 @@ check(held([window(game, layer: shielding, CGRect(x: 0, y: 0, width: 1800, heigh
 check(held([window(game, layer: shielding, left.bounds, alpha: 0)], [left]) == [], "an invisible window does not hold")
 check(held([window(other, layer: shielding, left.bounds)], [left]) == [], "another app's window does not count")
 check(held([window(game, layer: shielding, left.bounds)], [left, right]) == [1], "a game on one display holds only that one")
+// A display with a notch: macOS puts fullscreen content below the camera housing (38 pt on a 14" MacBook Pro).
+let notched = DisplayHolder.Display(id: 1, bounds: left.bounds, captured: false, notch: 38)
+let belowNotch = CGRect(x: 0, y: 38, width: 1800, height: 1131)
+check(held([window(game, layer: shielding, belowNotch)], [notched]) == [1], "a game filling the display below the notch holds it")
+check(held([window(game, layer: shielding, belowNotch)], [left]) == [], "the same window on a display without a notch leaves the menu bar out and does not hold it")
+check(held([window(game, layer: shielding, CGRect(x: 0, y: 38, width: 1800, height: 1100))], [notched]) == [], "below the notch but short of the bottom does not hold")
+check(held([window(game, layer: shielding, CGRect(x: 0, y: 38, width: 1700, height: 1131))], [notched]) == [], "below the notch but short of the side does not hold")
+check(held([window(game, layer: 26, CGRect(x: 0, y: 0, width: 1800, height: 39))], [notched]) == [], "a native fullscreen titlebar strip does not hold")
+check(held([window(game, layer: 0, belowNotch)], [notched]) == [], "native fullscreen content below the notch at level 0 does not hold")
+check(DisplayHolder.landingDisplay(of: target(CGRect(x: 100, y: 100, width: 800, height: 600)), in: [left], pickerDisplay: { fatalError("picker display asked for") }()) == 1, "a target with a window never asks for the picker display")
+
 check(held([window(game, layer: shielding, left.bounds), window(game, layer: shielding, right.bounds)], [left, right]) == [1, 2], "a game over both displays holds both")
 
 // Who may be hidden.

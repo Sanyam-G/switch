@@ -644,7 +644,7 @@ final class SwitchModel: ObservableObject {
         }
         if list.indices.contains(selected) {
             // A game holding the display would keep the target underneath it (#216).
-            DisplayHolder.hideFrontmost(before: list[selected], pickerDisplay: panelScreen()?.displayID?.uint32Value)
+            DisplayHolder.hideFrontmost(before: list[selected]) { panelScreen()?.displayID?.uint32Value }
             WindowFocuser.focus(list[selected], bringHere: mode != .spaces)
             // Warm the cache once the Space transition settles so an immediate
             // re-invoke doesn't arm from a pre-switch snapshot (3s prewarm gap).
