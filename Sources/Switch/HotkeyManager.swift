@@ -63,9 +63,10 @@ final class HotkeyManager {
     private var armGen = 0
     private var shownArmGen = 0
     private var keysWhileArmed = 0
-    /// The arming key came from another app's CGEventPost (a remote control or keyboard sharing app), whose
-    /// modifiers may never show in the keyboard's own state, so checkArm doesn't go by that state.
-    private var armedPosted = false
+    /// The keyboard's own state didn't show the modifier when the arm began: another app posted the key
+    /// (remote control, keyboard sharing) or rewrote its flags (a modifier remapper's tap). checkArm doesn't
+    /// go by that state for such an arm.
+    private var armedUntracked = false
     private var advanced = false
     private var lastShift = false
     /// Shift's press stepped back and nothing else followed yet, so a key now makes it a chord to undo (#199).
@@ -94,6 +95,8 @@ final class HotkeyManager {
     /// Main thread. Reset for each arm, so one arm's readings never count toward the next.
     private var tickCounts = ArmCheck.TickCounts()
     private var tickArmGen = 0
+    /// When the tap last pinged main while armed, nil once main answers. ProcessInfo.systemUptime.
+    private var mainPingAt: TimeInterval?
 
     private static let kcEscape = CGKeyCode(kVK_Escape)
     private static let kcReturn = CGKeyCode(kVK_Return)
@@ -419,9 +422,32 @@ final class HotkeyManager {
             shiftTapPending = false
             shiftGen &+= 1
             let activeBinding = armedBinding, sticky = armedSticky
+            let now = ProcessInfo.processInfo.systemUptime
+            let pingAge = mainPingAt.map { now - $0 }
+            let ping = activeBinding != nil && mainPingAt == nil
+            if ping { mainPingAt = now }
             stateLock.unlock()
+            if ping {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.stateLock.lock()
+                    self.mainPingAt = nil
+                    self.stateLock.unlock()
+                }
+            }
             if undoShiftStep {
                 onMain { $0.onShiftStep?(true) }
+            }
+            let trigger = activeBinding != nil && isTrigger(keyCode: kc, flags: flags)
+
+            // Ahead of everything else while armed: if main is stuck, nothing on main can end this arm,
+            // so a key that isn't the hotkey ends it here and goes to the app. Main cancels when it's back.
+            if activeBinding != nil, kc != Self.kcEscape, kc != Self.kcReturn, kc != Self.kcKeypadEnter,
+               ArmCheck.mainStalled(pingAge: pingAge, trigger: trigger) {
+                clearArmed()
+                Self.logDisarm(.mainStalled)
+                onMain { $0.onCancel?() }
+                return Unmanaged.passUnretained(event)
             }
 
             // Ahead of the hotkey match: a key can carry a modifier that isn't down, so plain Tab
@@ -430,7 +456,7 @@ final class HotkeyManager {
             if !sticky, let heldBinding = activeBinding, kc != Self.kcEscape, kc != Self.kcReturn, kc != Self.kcKeypadEnter {
                 let verdict = ArmCheck.onKey(
                     sticky: false,
-                    trigger: isTrigger(keyCode: kc, flags: flags),
+                    trigger: trigger,
                     event: heldBinding.modifiersHeld(flags),
                     hardware: heldBinding.modifiersHeld(CGEventSource.flagsState(.hidSystemState)),
                     session: heldBinding.modifiersHeld(CGEventSource.flagsState(.combinedSessionState)),
@@ -472,8 +498,9 @@ final class HotkeyManager {
                 guard let binding = HotkeyConfig.shared[slot],
                       binding.matchesTrigger(keyCode: kc, flags: flags) else { continue }
                 if shouldPassThrough(armed: activeBinding != nil) { return Unmanaged.passUnretained(event) }
-                armOrAdvance(style, binding: binding, shift: shift, isRepeat: isRepeat,
-                             posted: event.getIntegerValueField(.eventSourceUnixProcessID) != 0)
+                let untracked = event.getIntegerValueField(.eventSourceUnixProcessID) != 0
+                    || !binding.modifiersHeld(CGEventSource.flagsState(.hidSystemState))
+                armOrAdvance(style, binding: binding, shift: shift, isRepeat: isRepeat, untracked: untracked)
                 return nil
             }
 
@@ -606,7 +633,7 @@ final class HotkeyManager {
         DispatchQueue.main.async { [weak self] in self.map(f) }
     }
 
-    private func armOrAdvance(_ style: ArmStyle, binding: HotkeyBinding, shift: Bool, isRepeat: Bool, posted: Bool) {
+    private func armOrAdvance(_ style: ArmStyle, binding: HotkeyBinding, shift: Bool, isRepeat: Bool, untracked: Bool) {
         var effective = style
         effective.sticky = style.sticky || UserDefaults.standard.bool(forKey: SwitchPreferences.stickyModeKey)
         effective.reverse = shift
@@ -618,7 +645,7 @@ final class HotkeyManager {
             armedSticky = effective.sticky
             armedAt = Date()
             keysWhileArmed = 0
-            armedPosted = posted
+            armedUntracked = untracked
             advanced = false
         } else {
             advanced = true
@@ -694,7 +721,7 @@ final class HotkeyManager {
             tickArmGen = armGen
             tickCounts = ArmCheck.TickCounts()
         }
-        let verdict = ArmCheck.onTick(&tickCounts, sticky: armedSticky, posted: armedPosted, hidden: hidden,
+        let verdict = ArmCheck.onTick(&tickCounts, sticky: armedSticky, untracked: armedUntracked, hidden: hidden,
                                       hardware: binding.modifiersHeld(hardware), session: binding.modifiersHeld(session))
         if verdict != nil { clearArmedLocked() }
         stateLock.unlock()
@@ -707,13 +734,13 @@ final class HotkeyManager {
     func logLongArm(orderedIn: Bool, unoccluded: Bool) {
         stateLock.lock()
         let age = armedAt.map { Int(Date().timeIntervalSince($0)) } ?? 0
-        let sticky = armedSticky, keys = keysWhileArmed, posted = armedPosted
+        let sticky = armedSticky, keys = keysWhileArmed, untracked = armedUntracked
         let need = armedBinding?.cgFlags.rawValue ?? 0
         stateLock.unlock()
         guard age >= 5, age % 5 == 0 else { return }
         let session = CGEventSource.flagsState(.combinedSessionState).rawValue
         let hardware = CGEventSource.flagsState(.hidSystemState).rawValue
-        Self.log.notice("armed \(age, privacy: .public)s, sticky \(sticky, privacy: .public), posted \(posted, privacy: .public), panel ordered in \(orderedIn, privacy: .public), on screen \(unoccluded, privacy: .public), keys taken \(keys, privacy: .public), needs \(need, format: .hex, privacy: .public), session \(session, format: .hex, privacy: .public), hardware \(hardware, format: .hex, privacy: .public)")
+        Self.log.notice("armed \(age, privacy: .public)s, sticky \(sticky, privacy: .public), keyboard untracked \(untracked, privacy: .public), panel ordered in \(orderedIn, privacy: .public), on screen \(unoccluded, privacy: .public), keys taken \(keys, privacy: .public), needs \(need, format: .hex, privacy: .public), session \(session, format: .hex, privacy: .public), hardware \(hardware, format: .hex, privacy: .public)")
     }
 
     func setSuspended(_ value: Bool) {

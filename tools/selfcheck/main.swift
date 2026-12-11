@@ -13,9 +13,9 @@ func check<T: Equatable>(_ name: String, _ got: T, _ want: T) {
 }
 
 /// A tick's verdict as text, since a tuple isn't Equatable.
-func tick(_ c: inout ArmCheck.TickCounts, sticky: Bool = false, posted: Bool = false, hidden: Bool = false,
+func tick(_ c: inout ArmCheck.TickCounts, sticky: Bool = false, untracked: Bool = false, hidden: Bool = false,
           hardware: Bool = true, session: Bool = true) -> String {
-    guard let v = ArmCheck.onTick(&c, sticky: sticky, posted: posted, hidden: hidden, hardware: hardware,
+    guard let v = ArmCheck.onTick(&c, sticky: sticky, untracked: untracked, hidden: hidden, hardware: hardware,
                                   session: session) else { return "keep" }
     return "\(v.commit ? "commit" : "cancel") \(v.reason)"
 }
@@ -47,9 +47,9 @@ t = .init()
 check("keyboard up, first check keeps", tick(&t, hardware: false), "keep")
 check("keyboard up, second check commits", tick(&t, hardware: false), "commit hardwareUp")
 t = .init()
-_ = tick(&t, posted: true, hardware: false)
-check("posted arm never goes by the keyboard", tick(&t, posted: true, hardware: false), "keep")
-check("posted arm still commits on session up", tick(&t, posted: true, hardware: false, session: false), "commit sessionUp")
+_ = tick(&t, untracked: true, hardware: false)
+check("untracked arm never goes by the keyboard", tick(&t, untracked: true, hardware: false), "keep")
+check("untracked arm still commits on session up", tick(&t, untracked: true, hardware: false, session: false), "commit sessionUp")
 t = .init()
 _ = tick(&t, hardware: false)
 check("keyboard back down resets", tick(&t), "keep")
@@ -67,6 +67,13 @@ check("sticky hidden again starts over", tick(&t, sticky: true, hidden: true), "
 t = .init()
 _ = tick(&t, hidden: true)
 check("held and hidden keeps (held keys let go by release)", tick(&t, hidden: true), "keep")
+
+// Main thread stuck while armed.
+check("no ping out is not a stall", ArmCheck.mainStalled(pingAge: nil, trigger: false), false)
+check("a ping just out is not a stall", ArmCheck.mainStalled(pingAge: 0.3, trigger: false), false)
+check("a ping out 1.9 s is not a stall", ArmCheck.mainStalled(pingAge: 1.9, trigger: false), false)
+check("a ping out 2 s is a stall", ArmCheck.mainStalled(pingAge: 2, trigger: false), true)
+check("the hotkey's own key stays with the picker", ArmCheck.mainStalled(pingAge: 30, trigger: true), false)
 
 // Tap repair, every second.
 func sync(_ c: inout ArmCheck.TapCounts, active: Bool = true, trusted: Bool = true, live: Bool = true) -> String {

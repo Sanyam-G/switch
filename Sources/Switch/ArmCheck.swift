@@ -8,6 +8,7 @@ enum DisarmReason: String {
     case hardwareUp = "the keyboard had the modifier up for two checks in a row"
     case stickyHidden = "a sticky picker was not visible for two checks in a row"
     case noPicker = "armed with no picker open"
+    case mainStalled = "the main thread did not answer for two seconds"
 }
 
 /// The hotkey's let-go and tap repair decisions, kept apart from the tap and AppKit so tools/selfcheck
@@ -38,13 +39,15 @@ enum ArmCheck {
         var hidden = 0
     }
 
-    /// Main thread, every second while armed. posted: the arming key came from another app's CGEventPost.
+    /// Main thread, every second while armed. untracked: the keyboard's state didn't show the modifier when
+    /// the arm began, because another app posted the key (remote control, keyboard sharing) or rewrote its
+    /// flags (a modifier remapper's own tap), so that state says nothing about this arm.
     /// hidden: the panel is ordered in but none of it is on screen. Two checks in a row before the keyboard
     /// reading counts, so a script holding the modifier for a moment isn't cut off.
-    static func onTick(_ counts: inout TickCounts, sticky: Bool, posted: Bool, hidden: Bool, hardware: Bool,
+    static func onTick(_ counts: inout TickCounts, sticky: Bool, untracked: Bool, hidden: Bool, hardware: Bool,
                        session: Bool) -> (commit: Bool, reason: DisarmReason)? {
-        // A posted modifier may never show in the keyboard's state, so only the session counts for it.
-        counts.hardwareUp = !sticky && !posted && !hardware ? counts.hardwareUp + 1 : 0
+        // Only the session counts for an untracked arm: its modifier may never show in the keyboard's state.
+        counts.hardwareUp = !sticky && !untracked && !hardware ? counts.hardwareUp + 1 : 0
         counts.hidden = sticky && hidden ? counts.hidden + 1 : 0
         // Commit, as a release would have.
         if !sticky && !session { return (true, .sessionUp) }
@@ -52,6 +55,15 @@ enum ArmCheck {
         // Nothing else ends a sticky arm, and a picker nobody can see shouldn't keep the keys.
         if counts.hidden >= 2 { return (false, .stickyHidden) }
         return nil
+    }
+
+    /// Tap thread, a key other than Escape or Return while armed, sticky or not. pingAge: how long the tap's
+    /// last ping to the main thread has gone unanswered, nil when none is out. Every check that ends an arm
+    /// without a key runs on main, so with main stuck only Escape or Return would free the keyboard.
+    /// The hotkey's own key stays with the picker, as a held ⌘Tab cycles even while main is slow.
+    static func mainStalled(pingAge: TimeInterval?, trigger: Bool) -> Bool {
+        guard let pingAge, !trigger else { return false }
+        return pingAge >= 2
     }
 
     struct TapCounts: Equatable {
