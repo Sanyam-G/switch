@@ -763,10 +763,18 @@ struct SettingsView: View {
         if (range.upperBound - range.lowerBound) / step <= 10 {
             Slider(value: value, in: range, step: step)
         } else {
-            Slider(value: Binding(
-                get: { value.wrappedValue },
-                set: { value.wrappedValue = (($0 - range.lowerBound) / step).rounded() * step + range.lowerBound }
-            ), in: range)
+            let snap = { (v: Double) in
+                min(range.upperBound, max(range.lowerBound, ((v - range.lowerBound) / step).rounded() * step + range.lowerBound))
+            }
+            Slider(value: Binding(get: { value.wrappedValue }, set: { value.wrappedValue = snap($0) }), in: range)
+                // Without a step, VoiceOver would move a tenth of the range at a time and skip most stops.
+                .accessibilityAdjustableAction { direction in
+                    switch direction {
+                    case .increment: value.wrappedValue = snap(value.wrappedValue + step)
+                    case .decrement: value.wrappedValue = snap(value.wrappedValue - step)
+                    @unknown default: break
+                    }
+                }
         }
     }
 
