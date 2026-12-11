@@ -36,18 +36,21 @@ struct AboutView: View {
                 AboutPill(title: "☕ Coffee", url: "https://www.paypal.com/paypalme/sanyamg0")
             }
 
-            Button {
-                AppDelegate.shared?.sparkleUpdater?.checkForUpdates()
-            } label: {
-                Text("Check for updates…")
-                    .font(.system(size: 11, weight: .medium))
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 5)
-                    .background(Color.accentColor.opacity(0.14))
-                    .foregroundStyle(Color.accentColor)
-                    .clipShape(Capsule())
+            HStack(spacing: 8) {
+                Button {
+                    AppDelegate.shared?.sparkleUpdater?.checkForUpdates()
+                } label: {
+                    Text("Check for updates…")
+                        .font(.system(size: 11, weight: .medium))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 5)
+                        .background(Color.accentColor.opacity(0.14))
+                        .foregroundStyle(Color.accentColor)
+                        .clipShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                CopyDiagnosticsButton()
             }
-            .buttonStyle(.plain)
 
             Spacer(minLength: 0)
             Text("© 2026 Sanyam Garg")
@@ -71,6 +74,55 @@ private struct AboutPill: View {
             .background(Color.primary.opacity(0.06))
             .foregroundStyle(.primary)
             .clipShape(Capsule())
+    }
+}
+
+/// For bug reports (#211, #198, #217): puts version, permissions and recent logs on the pasteboard.
+private struct CopyDiagnosticsButton: View {
+    private enum Phase { case idle, collecting, copied }
+    @State private var phase = Phase.idle
+    @State private var resetWork: DispatchWorkItem?
+
+    var body: some View {
+        Button {
+            guard phase != .collecting else { return }
+            resetWork?.cancel()
+            phase = .collecting
+            Diagnostics.copy {
+                phase = .copied
+                let work = DispatchWorkItem { phase = .idle }
+                resetWork = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: work)
+            }
+        } label: {
+            // The widest label sizes the capsule, so it doesn't change width between phases.
+            ZStack {
+                label("Copy diagnostics", symbol: nil).hidden()
+                switch phase {
+                case .idle: label("Copy diagnostics", symbol: nil)
+                case .collecting: label("Collecting…", symbol: nil)
+                case .copied: label("Copied", symbol: "checkmark")
+                }
+            }
+            .font(.system(size: 11, weight: .medium))
+            .padding(.horizontal, 12)
+            .padding(.vertical, 5)
+            .background(Color.primary.opacity(0.06))
+            .foregroundStyle(phase == .collecting ? .secondary : .primary)
+            .clipShape(Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .help("Copies Switch's version, permissions and recent log lines for a bug report. No window titles or typed keys.")
+        .accessibilityLabel(phase == .copied ? "Diagnostics copied" : "Copy diagnostics")
+        .accessibilityHint("Copies Switch's version, permissions and recent log lines for a bug report.")
+    }
+
+    private func label(_ text: String, symbol: String?) -> some View {
+        HStack(spacing: 4) {
+            if let symbol { Image(systemName: symbol).font(.system(size: 10, weight: .semibold)) }
+            Text(text)
+        }
     }
 }
 
