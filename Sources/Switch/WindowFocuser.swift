@@ -1,8 +1,11 @@
 import AppKit
 import ApplicationServices
+import os
 
 enum WindowFocuser {
     private static var focusGen = 0  // main thread only
+    /// Which path a focus took and whether it raised; never the window's title or app (#217).
+    static let log = Logger(subsystem: "com.sanyamgarg.switch", category: "focus")
 
     /// `bringHere` pulls a desktop window from another Space into this one;
     /// Spaces mode passes false so picking a Space goes there instead.
@@ -18,16 +21,19 @@ enum WindowFocuser {
             } else {
                 app?.activate(options: [])
             }
+            log.notice("windowless app, opening it")
             return
         }
         // "Bring the window here" only between desktop Spaces. Fullscreen
         // windows own their Space and can't be moved into another one, and
         // moving a desktop window while standing on a fullscreen Space sucks
         // it INTO that Space. Any fullscreen involvement → go to the window.
+        var movedHere = false
         if bringHere && window.isCrossSpace && !window.isFullscreenSpace {
             let cid = CGSMainConnectionID()
             let currentSpace = CGSGetActiveSpace(cid)
             if WindowEnumerator.spaceMetadata(cid: cid).labels[Int(currentSpace)]?.isFullscreen != true {
+                movedHere = true
                 let ids = [NSNumber(value: window.id)] as CFArray
                 CGSMoveWindowsToManagedSpace(cid, ids, currentSpace)
                 // Exempt from the current-space-claim prune: if the raise below
@@ -47,10 +53,12 @@ enum WindowFocuser {
 
         let appAX = AXUIElementCreateApplication(window.pid)
         var raised = false
+        var path = "no matching element"
         // The sweep cached this window's own element. While it still answers with this id it is the element the
         // window list would match, so it gets the one raise the full path would make; a busy app isn't asked twice.
         if let cached = AXHelpers.cachedElement(for: window) {
             let raiseInterval = Perf.begin("Raise")
+            path = "cached element"
             raised = raise(cached, in: appAX)
             if let raiseInterval { Perf.signposter.endInterval("Raise", raiseInterval, "cached, raised \(raised)") }
             recheck(cached, in: appAX, for: window)
@@ -63,6 +71,7 @@ enum WindowFocuser {
             if let matchInterval { Perf.signposter.endInterval("Best match", matchInterval, "found \(match != nil)") }
             if let target = match {
                 let raiseInterval = Perf.begin("Raise")
+                path = "window list match"
                 raised = raise(target, in: appAX)
                 if let raiseInterval { Perf.signposter.endInterval("Raise", raiseInterval, "raised \(raised)") }
                 if AXHelpers.windowID(of: target) == window.id { recheck(target, in: appAX, for: window) }
@@ -70,11 +79,13 @@ enum WindowFocuser {
         }
         // No usable element (Chromium hiding off-Space windows + cold cache, or
         // a stale cached handle): let the app focus it via its own Window menu.
+        var menuPressed = false
         if !raised && window.isCrossSpace {
             let menuInterval = Perf.begin("Window menu")
-            focusViaWindowMenu(window)
+            menuPressed = focusViaWindowMenu(window)
             Perf.end("Window menu", menuInterval)
         }
+        log.notice("via \(path, privacy: .public), raised \(raised), cross-Space \(window.isCrossSpace), full screen \(window.isFullscreenSpace), moved here \(movedHere), Window menu \(menuPressed)")
 
         cooperativeActivate(app)
 
@@ -102,7 +113,10 @@ enum WindowFocuser {
             guard gen == focusGen,
                   NSWorkspace.shared.frontmostApplication?.processIdentifier == window.pid else { return }
             let focused = AXHelpers.attribute(kAXFocusedWindowAttribute, of: appAX).flatMap { AXHelpers.windowID(of: $0 as! AXUIElement) }
-            if focused != window.id { raise(target, in: appAX) }
+            if focused != window.id {
+                log.notice("the app brought another window forward after activating, raising again")
+                raise(target, in: appAX)
+            }
         }
     }
 
@@ -128,15 +142,16 @@ enum WindowFocuser {
     /// the app's own handler does makeKeyAndOrderFront, so macOS performs the
     /// Space switch natively. Only a unique match is pressed: two "New Tab" items
     /// can't be told apart, and the wrong one switches to the wrong window.
-    private static func focusViaWindowMenu(_ window: WindowInfo) {
+    private static func focusViaWindowMenu(_ window: WindowInfo) -> Bool {
         guard !window.title.isEmpty,
-              let bar = AXHelpers.attribute(kAXMenuBarAttribute, of: AXUIElementCreateApplication(window.pid)) else { return }
+              let bar = AXHelpers.attribute(kAXMenuBarAttribute, of: AXUIElementCreateApplication(window.pid)) else { return false }
         // Window/Help only; Chrome's History menu matches closed windows by title and pressing one reopens it (#115).
         let hits = AXHelpers.children(of: bar as! AXUIElement).suffix(2)
             .flatMap(AXHelpers.children(of:))  // submenus
             .flatMap(AXHelpers.children(of:))  // items
             .filter { AXHelpers.title(of: $0) == window.title }
-        if hits.count == 1 { AXUIElementPerformAction(hits[0], kAXPressAction as CFString) }
+        guard hits.count == 1 else { return false }
+        return AXUIElementPerformAction(hits[0], kAXPressAction as CFString) == .success
     }
 
     /// Direct CGWindowID match via private SPI, then AXWindowCache (Chromium

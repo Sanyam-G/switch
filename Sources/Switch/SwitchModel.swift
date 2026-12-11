@@ -635,6 +635,9 @@ final class SwitchModel: ObservableObject {
         return screen
     }
 
+    /// For the close line in the log.
+    var msSinceArm: Int { Perf.ms(since: armStartedAt) }
+
     func commit(stickyQuickTap: Bool = false) {
         let list = filteredWindows
         // Sticky preselects the current window, so a quick tap flips to the previous one instead (#96).
@@ -649,6 +652,8 @@ final class SwitchModel: ObservableObject {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
                 WindowStore.shared.refresh()
             }
+        } else {
+            WindowFocuser.log.notice("commit with nothing selected, \(list.count) windows listed")
         }
         cancel()
     }

@@ -164,6 +164,7 @@ final class HotkeyManager {
         stateLock.unlock()
         if let oldTap { killTap(oldTap) }
         Self.log.error("event tap thread stopped responding, restarting it")
+        Diagnostics.count(.tapThreadRestarted)
         // The old thread may still hold a press the new tap never saw released.
         clearArmed()
         onCancel?()
@@ -288,6 +289,8 @@ final class HotkeyManager {
         let tap = self.tap
         stateLock.unlock()
         if let tap, CGEvent.tapIsEnabled(tap: tap) { return }
+        Self.log.notice("event tap \(tap == nil ? "missing" : "disabled", privacy: .public), reinstalling it")
+        Diagnostics.count(.tapReinstalled)
         reload()
     }
 
@@ -309,6 +312,7 @@ final class HotkeyManager {
             userInfo: info
         ) else {
             Self.log.error("failed to create event tap")
+            Diagnostics.count(.tapCreateFailed)
             return
         }
         let src = CFMachPortCreateRunLoopSource(nil, tap, 0)
@@ -326,11 +330,14 @@ final class HotkeyManager {
         }
         CFRunLoopAddSource(CFRunLoopGetCurrent(), src, .commonModes)
         CGEvent.tapEnable(tap: tap, enable: true)
+        Self.log.notice("event tap installed, enabled \(CGEvent.tapIsEnabled(tap: tap))")
+        Diagnostics.count(.tapInstalled)
     }
 
     private func handle(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             Self.log.error("macOS disabled the event tap by \(type == .tapDisabledByTimeout ? "timeout" : "user input", privacy: .public)")
+            Diagnostics.count(type == .tapDisabledByTimeout ? .tapDisabledByTimeout : .tapDisabledByUserInput)
             stateLock.lock()
             let tap = self.tap
             stateLock.unlock()
@@ -369,6 +376,8 @@ final class HotkeyManager {
             // the key was made, so a lagging tap sees a release still queued; recheck shortly instead.
             if !sticky, let heldBinding = activeBinding, kc != Self.kcEscape, kc != Self.kcReturn, kc != Self.kcKeypadEnter {
                 if !heldBinding.modifiersHeld(flags) {
+                    Self.log.notice("a key came without the hotkey's modifiers, so their release was missed; committing")
+                    Diagnostics.count(.missedRelease)
                     clearArmed()
                     onMain { $0.onCommit?(false) }
                     return Unmanaged.passUnretained(event)
@@ -562,6 +571,7 @@ final class HotkeyManager {
                 if Perf.on, let tookKeyAt {
                     Perf.signposter.emitEvent("Key to main", "\(Int(Date().timeIntervalSince(tookKeyAt) * 1_000_000)) us")
                 }
+                Self.log.notice("armed \(String(describing: effective.mode), privacy: .public), sticky \(effective.sticky), reverse \(effective.reverse), current Space only \(effective.currentSpaceOnly), current display only \(effective.currentDisplayOnly)")
                 $0.onArm?(effective)
             } else {
                 $0.onAdvance?(shift, isRepeat)
@@ -573,6 +583,29 @@ final class HotkeyManager {
         stateLock.lock()
         defer { stateLock.unlock() }
         return armedBinding != nil
+    }
+
+    /// Keys the picker took since the last arm. Counts keys, never which (#211).
+    var keysTakenThisArm: Int {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return keysWhileArmed
+    }
+
+    struct DiagnosticsState {
+        let installed: Bool
+        let enabled: Bool
+        let armed: Bool
+        let suspended: Bool
+    }
+
+    /// For Copy diagnostics.
+    var diagnosticsState: DiagnosticsState {
+        stateLock.lock()
+        let tap = self.tap, armed = armedBinding != nil, suspended = self.suspended
+        stateLock.unlock()
+        return DiagnosticsState(installed: tap != nil, enabled: tap.map { CGEvent.tapIsEnabled(tap: $0) } ?? false,
+                                armed: armed, suspended: suspended)
     }
 
     private func clearArmedLocked() {
@@ -611,6 +644,7 @@ final class HotkeyManager {
     }
 
     func setSuspended(_ value: Bool) {
+        Self.log.notice("hotkeys \(value ? "paused" : "resumed", privacy: .public) for shortcut recording")
         stateLock.lock()
         suspended = value
         if value { clearArmedLocked() }
@@ -626,6 +660,8 @@ final class HotkeyManager {
         }
         clearArmedLocked()
         stateLock.unlock()
+        Self.log.notice("the hotkey's modifiers are up but their release never reached the tap; committing")
+        Diagnostics.count(.missedRelease)
         onMain { $0.onCommit?(false) }
     }
 

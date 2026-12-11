@@ -2,9 +2,12 @@ import AppKit
 import SwiftUI
 import ServiceManagement
 import Sparkle
+import os
 
 @MainActor
 final class SettingsModel: ObservableObject {
+    private static let log = Logger(subsystem: "com.sanyamgarg.switch", category: "settings")
+
     @Published var launchAtLogin: Bool = false
     /// Why Launch at login isn't simply on or off, shown in place of the row's usual detail.
     @Published private(set) var loginItemNote: String?
@@ -45,7 +48,7 @@ final class SettingsModel: ObservableObject {
             launchAtLogin = enabled
             loginItemNote = enabled && SMAppService.mainApp.status == .requiresApproval ? Self.approvalNote : nil
         } catch {
-            NSLog("Switch: login-item toggle failed: \(error)")
+            Self.log.error("login item toggle failed: \(error.localizedDescription, privacy: .public)")
             refresh()
             loginItemNote = "macOS didn't allow this. Turn Switch \(enabled ? "on" : "off") in System Settings → General → Login Items."
         }
