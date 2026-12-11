@@ -121,7 +121,7 @@ final class SwitchModel: ObservableObject {
                              userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
     }
 
-    private var selectedWindow: WindowInfo? {
+    var selectedWindow: WindowInfo? {
         let list = filteredWindows
         return list.indices.contains(selected) ? list[selected] : nil
     }

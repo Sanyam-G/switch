@@ -5,6 +5,8 @@ import SwiftUI
 final class SwitcherWindow: NSPanel {
     private let model: SwitchModel
     private var resizeSink: AnyCancellable?
+    private let outline = WindowOutline()
+    private var outlineSink: AnyCancellable?
 
     init(model: SwitchModel) {
         self.model = model
@@ -39,6 +41,21 @@ final class SwitcherWindow: NSPanel {
                 guard let self, self.isVisible else { return }
                 self.layout(on: self.screen)
             }
+        // Published before the change lands, so read the selection a pass later, like the view does.
+        outlineSink = model.$selected.map { _ in }
+            .merge(with: model.$windows.map { _ in }, model.$filterText.map { _ in },
+                   SwitchPreferences.shared.objectWillChange.map { _ in })
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] in
+                guard let self, self.isVisible else { return }
+                self.updateOutline()
+            }
+    }
+
+    /// Off (the default), a selection change costs only this check.
+    private func updateOutline() {
+        guard SwitchPreferences.shared.outlineSelectedWindow, model.mode != .spaces else { return outline.hide() }
+        outline.show(model.selectedWindow)
     }
 
     override var canBecomeKey: Bool { false }
@@ -92,6 +109,7 @@ final class SwitcherWindow: NSPanel {
         // Again, for a list, setting or screen that changed since prepare().
         layout(on: model.panelScreen())
         orderFrontRegardless()
+        updateOutline()
         Perf.end("Present", interval)
         if Perf.on {
             // Main gets here after this pass of the run loop, whose Core Animation commit lays out the first frame.
@@ -101,6 +119,7 @@ final class SwitcherWindow: NSPanel {
 
     func dismiss() {
         orderOut(nil)
+        outline.hide()
     }
 
     /// The box, in points, every layout the current settings allow fits a thumbnail inside.

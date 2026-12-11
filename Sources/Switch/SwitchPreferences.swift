@@ -92,6 +92,7 @@ enum PrefKeys {
     static let hideMinimizedWindows = Pref(key: "switch.hideMinimizedWindows", fallback: false)
     static let showNumberKeyHints = Pref(key: "switch.showNumberKeyHints", fallback: false)
     static let pickerDisplay = Pref(key: "switch.pickerDisplay", fallback: SwitchPreferences.PickerDisplay.mouse)
+    static let outlineSelectedWindow = Pref(key: "switch.outlineSelectedWindow", fallback: false)
 }
 
 @MainActor
@@ -404,6 +405,11 @@ final class SwitchPreferences: ObservableObject {
 
     @Published var pickerDisplay: PickerDisplay = PrefKeys.pickerDisplay.stored {
         didSet { PrefKeys.pickerDisplay.save(pickerDisplay) }
+    }
+
+    /// An outline around the selected window on screen while the picker is open (#87).
+    @Published var outlineSelectedWindow: Bool = PrefKeys.outlineSelectedWindow.stored {
+        didSet { PrefKeys.outlineSelectedWindow.save(outlineSelectedWindow) }
     }
 
     private init() {
