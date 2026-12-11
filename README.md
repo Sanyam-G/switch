@@ -3,7 +3,7 @@
 A keyboard-driven window switcher for macOS. ⌘-Tab shows every open window, including the ones on other Spaces, and typing filters the list. Like it? [Buy me a coffee →](https://www.paypal.com/paypalme/sanyamg0)
 
 <p align="center">
-  <img src="assets/demo.svg" width="720" alt="Switch: ⌘-Tab steps through every window, typing filters them, picking a window on another Space switches to that Space, then the vertical list and ⌥-` within one app">
+  <img src="assets/demo.webp" width="720" alt="Switch on a Mac: holding ⌘ and tapping Tab steps through the windows on the desktop and brings the picked one to the front, typing filters them, and picking a window on another Space slides over to that Space">
 </p>
 
 → [switch-dev.sanyamgarg.com](https://switch-dev.sanyamgarg.com)
