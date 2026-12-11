@@ -23,6 +23,7 @@ struct OnboardingView: View {
                     Image(nsImage: icon)
                         .resizable()
                         .frame(width: 56, height: 56)
+                        .accessibilityHidden(true)
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Switch")
@@ -32,6 +33,7 @@ struct OnboardingView: View {
                          : "One permission before you can switch windows.")
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
             }
@@ -60,6 +62,7 @@ struct OnboardingView: View {
                     Text("Click Open System Settings and turn on Switch. This window updates on its own.")
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
                 if model.accessibility && model.requiresScreenCapture && !model.screenCapture {
@@ -75,8 +78,10 @@ struct OnboardingView: View {
                 }
             }
         }
-        .padding(20)
-        .frame(width: 440)
+        // In Settings it fills the tab like the other tabs' cards; as its own window it keeps a fixed width.
+        .padding(showsDone ? 20 : 24)
+        .frame(width: showsDone ? 440 : nil)
+        .frame(maxWidth: showsDone ? nil : .infinity, alignment: .leading)
         .background(HostWindowReader(host: host))
         .onAppear { model.startPolling() }
         .onDisappear { model.stopPolling() }
@@ -87,20 +92,24 @@ struct OnboardingView: View {
             Image(systemName: granted ? "checkmark.circle.fill" : "circle.dashed")
                 .font(.system(size: 18))
                 .foregroundStyle(granted ? Color.green : Color.secondary)
-            VStack(alignment: .leading, spacing: 1) {
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
                 Text(name).font(.system(size: 13, weight: .medium))
-                Text(detail).font(.system(size: 11)).foregroundStyle(.secondary)
+                Text(detail)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            Spacer()
+            .accessibilityElement(children: .combine)
+            .accessibilityValue(granted ? "Granted" : "Not granted")
+            Spacer(minLength: 8)
             Button(granted ? "Granted" : "Open System Settings", action: open)
                 .disabled(granted)
+                .accessibilityLabel(granted ? "\(name) granted" : "Open System Settings for \(name)")
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(Color(nsColor: .controlBackgroundColor))
-        )
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .background(SettingsRowBackground())
     }
 }
 
@@ -110,7 +119,7 @@ struct PermissionsTabView: View {
 
     var body: some View {
         ScrollView {
-            OnboardingView(showsDone: false).environmentObject(perms).padding(24)
+            OnboardingView(showsDone: false).environmentObject(perms)
         }
     }
 }
