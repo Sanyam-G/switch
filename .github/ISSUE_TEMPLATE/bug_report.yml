@@ -15,7 +15,7 @@ body:
       label: Diagnostics
       description: >
         Click Copy diagnostics in Switch's menu bar menu or in Settings → About, right after the problem
-        if you can, and paste it here. It has no window titles or typed text. On a version without the
+        and before you quit or restart Switch (its log starts at launch), and paste it here. It has no window titles or typed text. On a version without the
         button, give the version from About and your macOS version.
     validations:
       required: true

@@ -104,7 +104,7 @@ Add `--zap` to also remove Switch's settings. Or quit Switch and drag `Switch.ap
 
 ## Reporting a bug
 
-Click Copy diagnostics in the menu bar menu or in Settings → About, then paste it into the issue. It copies Switch's version, your macOS version, whether Accessibility and Screen Recording are granted, the state of Switch's keyboard hook, how many displays and Spaces you have, and Switch's recent log lines. It never includes window titles or what you typed, and nothing leaves your Mac until you paste it. On a version without the button, give the version from About and your macOS version.
+Click Copy diagnostics in the menu bar menu or in Settings → About, then paste it into the issue. Do it before you quit or restart Switch: the log lines start when Switch launched. It copies Switch's version, your macOS version, whether Accessibility and Screen Recording are granted, the state of Switch's keyboard hook, how many displays and Spaces you have, and Switch's recent log lines. It never includes window titles or what you typed, and nothing leaves your Mac until you paste it. On a version without the button, give the version from About and your macOS version.
 
 ## Roadmap
 

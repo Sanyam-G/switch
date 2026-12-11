@@ -63,6 +63,8 @@ final class HotkeyManager {
     private var armGen = 0
     private var shownArmGen = 0
     private var keysWhileArmed = 0
+    /// Main thread only: the arm age logLongArm last wrote a line at.
+    private var longArmLoggedAt = 0
     private var advanced = false
     private var lastShift = false
     /// Shift's press stepped back and nothing else followed yet, so a key now makes it a chord to undo (#199).
@@ -631,13 +633,17 @@ final class HotkeyManager {
     }
 
     /// Main thread, every second while armed. Says why a long arm hasn't ended; counts keys, never which (#211).
+    /// Every 5 s for the first minute, then every minute: Copy diagnostics keeps only the last 200 lines,
+    /// and a stuck arm must not push out the lines that show how it started.
     func logLongArm(onScreen: Bool) {
         stateLock.lock()
         let age = armedAt.map { Int(Date().timeIntervalSince($0)) } ?? 0
         let sticky = armedSticky, keys = keysWhileArmed
         let need = armedBinding?.cgFlags.rawValue ?? 0
         stateLock.unlock()
-        guard age >= 5, age % 5 == 0 else { return }
+        guard age >= 5 else { longArmLoggedAt = 0; return }
+        guard age < longArmLoggedAt || age - longArmLoggedAt >= (age < 60 ? 5 : 60) else { return }
+        longArmLoggedAt = age
         let session = CGEventSource.flagsState(.combinedSessionState).rawValue
         let hardware = CGEventSource.flagsState(.hidSystemState).rawValue
         Self.log.notice("armed \(age)s, sticky \(sticky), panel on screen \(onScreen), keys taken \(keys), needs \(need, format: .hex), session \(session, format: .hex), hardware \(hardware, format: .hex)")
