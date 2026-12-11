@@ -362,11 +362,36 @@ final class SwitchModel: ObservableObject {
     func close(_ target: WindowInfo) {
         guard mode != .spaces else { return }
         guard AXHelpers.press(kAXCloseButtonAttribute, of: target) else { NSSound.beep(); return }
-        removeFromPicker { $0.id == target.id }
+        removeClosed(target)
     }
 
     func closeWindow(withWindowID id: CGWindowID) {
         windows.first { $0.id == id }.map(close)
+    }
+
+    /// Takes the tile out now and puts it back if the window is still listed a moment later:
+    /// closing a document with unsaved changes opens a sheet and the window stays.
+    private func removeClosed(_ target: WindowInfo) {
+        guard let index = windows.firstIndex(where: { $0.id == target.id }) else { return }
+        let wasSelected = selectedWindow?.id == target.id
+        let thumbnail = thumbnails[target.id]
+        let gen = armGeneration
+        removeFromPicker { $0.id == target.id }
+        let selectedAfterClose = selectedWindow?.id
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+            // The refresh's completion sees a sweep that started after this request.
+            WindowStore.shared.refresh { snap in
+                guard let self, self.visible, self.armGeneration == gen, !self.quitPIDs.contains(target.pid) else { return }
+                let listed = Set(snap.windows.allWindows.map(\.id))
+                let restored = self.windows.restoring(target, at: index, live: listed)
+                guard restored.count != self.windows.count else { return }
+                // Back on the tile only if the selection hasn't moved since the close.
+                let keep = wasSelected && self.selectedWindow?.id == selectedAfterClose ? target.id : self.selectedWindow?.id
+                if let thumbnail, self.thumbnails[target.id] == nil { self.thumbnails[target.id] = thumbnail }
+                self.windows = restored
+                if let keep, let i = self.filteredWindows.firstIndex(where: { $0.id == keep }) { self.selected = i }
+            }
+        }
     }
 
     private func removeFromPicker(_ shouldRemove: (WindowInfo) -> Bool) {
