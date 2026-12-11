@@ -320,7 +320,14 @@ struct SettingsView: View {
 
     private var blurPreview: some View {
         ZStack {
-            LinearGradient(colors: Theme.previewGradient, startPoint: .topLeading, endPoint: .bottomTrailing)
+            LinearGradient(
+                colors: [
+                    Color(red: 0.36, green: 0.42, blue: 0.92),
+                    Color(red: 0.86, green: 0.44, blue: 0.78),
+                    Color(red: 0.98, green: 0.68, blue: 0.42)
+                ],
+                startPoint: .topLeading, endPoint: .bottomTrailing
+            )
             HStack(spacing: 8) {
                 ForEach(0..<3, id: \.self) { _ in
                     RoundedRectangle(cornerRadius: 5, style: .continuous)

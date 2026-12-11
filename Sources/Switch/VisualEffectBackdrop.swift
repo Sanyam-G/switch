@@ -1,17 +1,15 @@
 import AppKit
 import SwiftUI
 
-/// The picker's background: the Background setting's material with the theme's tint over it.
+/// The picker's background: the Background setting's material with the theme's faint tint over it.
 struct PickerBackdrop: View {
     let blur: SwitchPreferences.BackgroundBlur
     /// The panel blurs the desktop behind its window; the preview in Settings blurs what's inside its own.
     var behindWindow = true
-    @Environment(\.colorSchemeContrast) private var contrast
-
     var body: some View {
         ZStack {
             material
-            Theme.pickerTint.opacity(Theme.pickerTintOpacity(blur, increasedContrast: contrast == .increased))
+            Theme.pickerTint
         }
     }
 

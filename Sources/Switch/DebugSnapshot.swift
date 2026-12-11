@@ -12,6 +12,8 @@ import SwiftUI
 /// nothing is written to the defaults.
 @MainActor
 enum DebugSnapshot {
+    private static var busyWallpaper = false
+
     /// Set while shooting: the picker leaves out its material, which offscreen draws as flat grey, for a stand-in.
     static var isRendering = false
 
@@ -20,12 +22,14 @@ enum DebugSnapshot {
         guard let i = args.firstIndex(of: "-SwitchSnapshot"), args.indices.contains(i + 1) else { return }
         let dir = URL(fileURLWithPath: args[i + 1], isDirectory: true)
         let tag = args.firstIndex(of: "-SwitchSnapshotTag").flatMap { args.indices.contains($0 + 1) ? args[$0 + 1] : nil } ?? "shot"
+        // -SwitchSnapshotBusy: the picker alone, over a busy, colourful wallpaper that shows how much comes through.
+        busyWallpaper = args.contains("-SwitchSnapshotBusy")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         isRendering = true
         for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
             let ap = NSAppearance(named: appearance)!
             write(renderPicker(appearance: ap), to: dir.appendingPathComponent("\(tag)-picker-\(name).png"))
-            for tab in [SettingsTab.general, .appearance] {
+            for tab in busyWallpaper ? [] : [SettingsTab.general, .appearance] {
                 // cacheDisplay draws views only; the window's own background goes under them by hand.
                 let settings = SettingsView(initialTab: tab).background(Color(nsColor: .windowBackgroundColor))
                 write(render(settings, size: CGSize(width: 560, height: 640), appearance: ap),
@@ -96,10 +100,14 @@ enum DebugSnapshot {
         let gradient = CGGradient(colorsSpace: cs, colors: stops as CFArray, locations: [0, 0.5, 1])!
         ctx.drawLinearGradient(gradient, start: CGPoint(x: 0, y: CGFloat(h)), end: CGPoint(x: CGFloat(w), y: 0), options: [])
         let W = CGFloat(w), H = CGFloat(h)
+        if busyWallpaper {
+            drawBusy(in: ctx, width: W, height: H)
+        } else {
         ctx.setFillColor(dark ? CGColor(red: 0.05, green: 0.35, blue: 0.40, alpha: 1) : CGColor(red: 0.20, green: 0.45, blue: 0.35, alpha: 1))
         ctx.fillEllipse(in: CGRect(x: W * 0.8 - W * 0.225, y: H * 0.8 - W * 0.225, width: W * 0.45, height: W * 0.45))
         ctx.setFillColor(dark ? CGColor(red: 0.02, green: 0.02, blue: 0.05, alpha: 1) : CGColor(red: 1, green: 1, blue: 1, alpha: 1))
         ctx.fillEllipse(in: CGRect(x: W * 0.15 - W * 0.175, y: H * 0.15 - W * 0.175, width: W * 0.35, height: W * 0.35))
+        }
         let sharp = ctx.makeImage()!
         let ci = CIImage(cgImage: sharp).clampedToExtent()
             .applyingGaussianBlur(sigma: 30 * scale)
@@ -107,6 +115,31 @@ enum DebugSnapshot {
             .cropped(to: CGRect(x: 0, y: 0, width: w, height: h))
         let blurred = CIContext().createCGImage(ci, from: ci.extent)!
         return (NSImage(cgImage: sharp, size: size), NSImage(cgImage: blurred, size: size))
+    }
+
+    /// Rainbow bands under a grid of black, white and coloured dots: the same in light and dark.
+    private static func drawBusy(in ctx: CGContext, width W: CGFloat, height H: CGFloat) {
+        let bands = 14
+        for i in 0..<bands {
+            ctx.setFillColor(NSColor(hue: CGFloat(i) / CGFloat(bands), saturation: 0.85, brightness: 0.95, alpha: 1).cgColor)
+            ctx.fill(CGRect(x: W * CGFloat(i) / CGFloat(bands), y: 0, width: W / CGFloat(bands) + 1, height: H))
+        }
+        let step = W / 9
+        var seed: UInt32 = 7
+        for row in 0..<Int(H / step) + 1 {
+            for col in 0..<10 {
+                seed = seed &* 1_103_515_245 &+ 12_345
+                let pick = Int((seed >> 16) % 4)
+                let color: CGColor = switch pick {
+                case 0: .black
+                case 1: .white
+                default: NSColor(hue: CGFloat((seed >> 8) % 360) / 360, saturation: 0.9, brightness: 0.7, alpha: 1).cgColor
+                }
+                ctx.setFillColor(color)
+                let d = step * (0.35 + CGFloat((seed >> 4) % 40) / 100)
+                ctx.fillEllipse(in: CGRect(x: CGFloat(col) * step + (step - d) / 2, y: CGFloat(row) * step + (step - d) / 2, width: d, height: d))
+            }
+        }
     }
 
     private static func sampleWindows() -> [WindowInfo] {
