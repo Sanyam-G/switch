@@ -7,6 +7,7 @@ final class SwitcherWindow: NSPanel {
     private var resizeSink: AnyCancellable?
     private let outline = WindowOutline()
     private var outlineSink: AnyCancellable?
+    private var outlineRecheckSink: AnyCancellable?
 
     init(model: SwitchModel) {
         self.model = model
@@ -50,6 +51,25 @@ final class SwitcherWindow: NSPanel {
                 guard let self, self.isVisible else { return }
                 self.updateOutline()
             }
+        // A window zoomed or minimized from the picker, a Space change or a display change under an open picker
+        // moves what the outline marks without touching the list.
+        outlineRecheckSink = model.pickerResizedWindow
+            .handleEvents(receiveOutput: { [weak self] in if $0.minimized { self?.outline.windowMinimized($0.id) } })
+            .map { _ in }
+            .merge(with: NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.activeSpaceDidChangeNotification).map { _ in },
+                   NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification).map { _ in })
+            .sink { [weak self] in self?.recheckOutline() }
+    }
+
+    /// Again once the zoom or Space animation has run, which the window server reports as it goes.
+    private func recheckOutline() {
+        guard isVisible, SwitchPreferences.shared.outlineSelectedWindow else { return }
+        for delay in [0.0, 0.3, 0.7] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self, self.isVisible else { return }
+                self.updateOutline()
+            }
+        }
     }
 
     /// Off (the default), a selection change costs only this check.

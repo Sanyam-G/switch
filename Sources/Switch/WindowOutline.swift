@@ -17,6 +17,9 @@ final class WindowOutline: NSPanel {
     private let stroke = CAShapeLayer()
     /// What's drawn now, so the sweep republishing the same list costs nothing.
     private var shown: (id: CGWindowID, frame: CGRect, accent: SwitchPreferences.AccentChoice)?
+    /// Minimized with the picker's own button since it opened. The window server shows them through the
+    /// minimize animation and the sweep doesn't know yet, so without this the outline would come back around one.
+    private var minimizedHere: Set<CGWindowID> = []
 
     init() {
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
@@ -52,9 +55,10 @@ final class WindowOutline: NSPanel {
     /// The rest pay one CGWindowList lookup per selection change, no AX: the sweep's frame can be seconds old.
     func show(_ window: WindowInfo?) {
         guard let window, !window.isCrossSpace, !window.isMinimized, !window.isHidden, !window.isWindowless,
+              !minimizedHere.contains(window.id),
               let live = Self.onScreenBounds(of: window.id),
               let geometry = Self.geometry(cgBounds: live, screens: NSScreen.screens.map { ($0.frame, $0.visibleFrame) })
-        else { return hide() }
+        else { return clear() }
         let accent = SwitchPreferences.shared.accent
         if let shown, shown.id == window.id, shown.frame == geometry.panel, shown.accent == accent, isVisible { return }
         shown = (window.id, geometry.panel, accent)
@@ -73,7 +77,19 @@ final class WindowOutline: NSPanel {
         orderFrontRegardless()
     }
 
+    /// The picker minimized this window: drop its outline now rather than after the animation.
+    func windowMinimized(_ id: CGWindowID) {
+        minimizedHere.insert(id)
+        if shown?.id == id { clear() }
+    }
+
+    /// For the picker closing: off screen, and a fresh start for the next open.
     func hide() {
+        minimizedHere = []
+        clear()
+    }
+
+    private func clear() {
         shown = nil
         if isVisible { orderOut(nil) }
     }
@@ -87,16 +103,17 @@ final class WindowOutline: NSPanel {
 
     /// The panel's frame in Cocoa screen coordinates and the stroke's centerline inside it, for a kCGWindowBounds rect.
     /// The outline sits just outside the window, on the display showing most of it. Where the window meets that
-    /// display's edge, or the menu bar, the stroke moves inside it rather than off screen or under the menu bar.
+    /// display's edge, the menu bar or the Dock, the stroke moves inside it rather than off screen or under them.
     static func geometry(cgBounds: CGRect, screens: [(frame: CGRect, visible: CGRect)]) -> (panel: CGRect, line: CGRect)? {
         let frames = screens.map(\.frame)
         guard let primaryMaxY = frames.first?.maxY,
               let index = SwitcherWindow.mostOverlap(cgRect: cgBounds, frames: frames) else { return nil }
         let window = CGRect(x: cgBounds.minX, y: primaryMaxY - cgBounds.maxY, width: cgBounds.width, height: cgBounds.height)
-        let screen = screens[index]
-        var clip = screen.frame
-        // Up to the menu bar, unless the window itself reaches above it, as a full screen window does.
-        clip.size.height = min(screen.frame.maxY, max(screen.visible.maxY, window.maxY)) - clip.minY
+        let (frame, visible) = screens[index]
+        // Clear of the menu bar and the Dock, except where the window itself covers their place, as a full screen window does.
+        let minX = max(frame.minX, min(visible.minX, window.minX)), maxX = min(frame.maxX, max(visible.maxX, window.maxX))
+        let minY = max(frame.minY, min(visible.minY, window.minY)), maxY = min(frame.maxY, max(visible.maxY, window.maxY))
+        let clip = CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
         let w = lineWidth
         let line = window.insetBy(dx: -w, dy: -w).intersection(clip).insetBy(dx: w / 2, dy: w / 2)
         // Too small to outline: nothing left after the clip, or a sliver.

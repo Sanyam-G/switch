@@ -45,6 +45,8 @@ final class SwitchModel: ObservableObject {
     private var refreshTask: Task<Void, Never>?
     private var refreshRound = 0
     var pointerWindowID: CGWindowID?
+    /// The picker's own minimize and zoom buttons change a window with no sweep to say so. The outline listens (#87).
+    let pickerResizedWindow = PassthroughSubject<(id: CGWindowID, minimized: Bool), Never>()
     /// Uptime at the last arm, for the perf log's first list and first thumbnail lines.
     private var armStartedAt: UInt64 = 0
     private var firstListLogged = true
