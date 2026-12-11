@@ -34,6 +34,10 @@ enum WindowEnumerator {
         /// Windows whose subrole this sweep read, and those of them that are AXUnknown.
         var subroleRead: Set<CGWindowID> = []
         var unknownSubrole: Set<CGWindowID> = []
+        /// AXDialog and AXFloatingWindow windows: About panels and update alerts, untitled and small.
+        var dialogs: Set<CGWindowID> = []
+        /// Sheet → the window it hangs from. Sheets aren't in kAXWindows; they're their parent's last child.
+        var sheets: [CGWindowID: CGWindowID] = [:]
 
         mutating func merge(_ other: AXState) {
             axBacked.formUnion(other.axBacked)
@@ -42,6 +46,8 @@ enum WindowEnumerator {
             overlays.formUnion(other.overlays)
             subroleRead.formUnion(other.subroleRead)
             unknownSubrole.formUnion(other.unknownSubrole)
+            dialogs.formUnion(other.dialogs)
+            sheets.merge(other.sheets) { _, new in new }
         }
     }
 
@@ -167,6 +173,18 @@ enum WindowEnumerator {
         ghostLock.unlock()
     }
 
+    // Sheets the sweep has seen, by their parent. A sheet stays one while its window lives, so one seen
+    // on screen stays out of the list after its parent moves to another Space, where AX can't vouch for it.
+    private static let sheetLock = NSLock()
+    private static var knownSheets: [CGWindowID: CGWindowID] = [:]
+
+    private static func rememberSheets(_ found: [CGWindowID: CGWindowID], live: Set<CGWindowID>) -> [CGWindowID: CGWindowID] {
+        sheetLock.lock()
+        defer { sheetLock.unlock() }
+        knownSheets = knownSheets.merging(found) { _, new in new }.filter { live.contains($0.key) }
+        return knownSheets
+    }
+
     // Forget ghost state for windows that are on-screen, AX-backed, or gone.
     private static func housekeepGhostState(onScreen: Set<CGWindowID>, enumerated: Set<CGWindowID>, axBacked: Set<CGWindowID>) {
         ghostLock.lock()
@@ -183,15 +201,17 @@ enum WindowEnumerator {
         let sweep = Sweep()
         let cgLists = Perf.begin("CG lists")
         // Two calls: .optionAll is not in z-order, and the on-screen list is small next to it.
-        let rawOnScreen = enumerate(option: [.optionOnScreenOnly, .excludeDesktopElements], sweep).listed
-        let (rawEverything, everyID) = enumerate(option: [.optionAll, .excludeDesktopElements], sweep)
+        let (rawOnScreen, _, smallOnScreen) = enumerate(option: [.optionOnScreenOnly, .excludeDesktopElements], sweep)
+        let (rawEverything, everyID, smallEverywhere) = enumerate(option: [.optionAll, .excludeDesktopElements], sweep)
         if let cgLists {
             Perf.signposter.endInterval("CG lists", cgLists, "\(rawOnScreen.count) on screen, \(rawEverything.count) in all")
         }
         let pids = Set(rawEverything.map(\.pid)).union(rawOnScreen.map(\.pid))
         let needsTitle = Set((rawOnScreen + rawEverything).filter(\.title.isEmpty).map(\.id))
+        // A titled on-screen window AX doesn't list may be a sheet, like Save; AX looks for sheets only in apps that have one.
+        let titledOnScreen = Dictionary(grouping: rawOnScreen.filter { !$0.title.isEmpty }, by: \.pid).mapValues { Set($0.map(\.id)) }
         let axState = Perf.begin("AX state")
-        let ax = axWindowState(for: pids, needingTitles: needsTitle)
+        let ax = axWindowState(for: pids, needingTitles: needsTitle, sheetCandidates: titledOnScreen)
         if let axState {
             Perf.signposter.endInterval("AX state", axState, "\(pids.count) apps, \(ax.axBacked.count) windows")
         }
@@ -212,11 +232,16 @@ enum WindowEnumerator {
                 && (ax.subroleRead.contains(w.id) ? ax.unknownSubrole.contains(w.id)
                     : AXWindowCache.element(for: w.id).flatMap { AXHelpers.attribute(kAXSubroleAttribute, of: $0) as? String } == kAXUnknownSubrole)
         }.map(\.id))
+        // A sheet is part of its parent's tile: picking the parent brings the sheet with it.
+        let sheets = rememberSheets(ax.sheets, live: everyID)
+        WindowMRU.foldSheets(into: sheets)
+        // Small untitled windows stay out unless AX calls them a dialog, as it does About panels and Sparkle's alerts.
+        let unlisted = overlays.union(sheets.keys).union(smallOnScreen.union(smallEverywhere).subtracting(ax.dialogs))
         if let overlayFilter {
-            Perf.signposter.endInterval("Overlay filter", overlayFilter, "\(overlays.count) dropped")
+            Perf.signposter.endInterval("Overlay filter", overlayFilter, "\(unlisted.count) dropped")
         }
-        let onScreen = rawOnScreen.filter { !overlays.contains($0.id) }
-        let everything = rawEverything.filter { !overlays.contains($0.id) }
+        let onScreen = rawOnScreen.filter { !unlisted.contains($0.id) }
+        let everything = rawEverything.filter { !unlisted.contains($0.id) }
 
         let active = pruneGhosts(onScreen, axBacked: ax.axBacked, cid: cid)
         let activeIDs = Set(active.map(\.id))
@@ -265,16 +290,17 @@ enum WindowEnumerator {
         return badges
     }
 
-    // AX-backed windows, minimized ids, AX titles for untitled CG windows, untitled companion panels (#204) and
-    // the subroles read, for the given processes; an orderedOut leftover appears in none.
+    // AX-backed windows, minimized ids, AX titles for untitled CG windows, untitled companion panels (#204),
+    // the subroles read, dialogs and sheets, for the given processes; an orderedOut leftover appears in none.
     // Apps answer in parallel, so the sweep waits about as long as the slowest app instead of all of them in turn.
     // concurrentPerform runs at most one iteration per core at a time.
-    private static func axWindowState(for pids: Set<pid_t>, needingTitles needsTitle: Set<CGWindowID>) -> AXState {
+    private static func axWindowState(for pids: Set<pid_t>, needingTitles needsTitle: Set<CGWindowID>,
+                                      sheetCandidates: [pid_t: Set<CGWindowID>]) -> AXState {
         let order = pids.sorted()
         var partials = [AXState](repeating: AXState(), count: order.count)
         partials.withUnsafeMutableBufferPointer { slots in
             DispatchQueue.concurrentPerform(iterations: order.count) { i in
-                slots[i] = axWindowState(of: order[i], needingTitles: needsTitle)
+                slots[i] = axWindowState(of: order[i], needingTitles: needsTitle, sheetCandidates: sheetCandidates[order[i]] ?? [])
             }
         }
         var state = AXState()
@@ -295,7 +321,9 @@ enum WindowEnumerator {
         return (value(0) as? Bool, value(1) as? String, value(2) as? String)
     }
 
-    private static func axWindowState(of pid: pid_t, needingTitles needsTitle: Set<CGWindowID>) -> AXState {
+    private static let dialogSubroles: Set<String> = [kAXDialogSubrole, kAXFloatingWindowSubrole]
+
+    private static func axWindowState(of pid: pid_t, needingTitles needsTitle: Set<CGWindowID>, sheetCandidates: Set<CGWindowID>) -> AXState {
         var state = AXState()
         let app = Perf.begin("AX app")
         let list = AXHelpers.windowList(of: AXHelpers.appElement(for: pid))
@@ -310,6 +338,7 @@ enum WindowEnumerator {
             if let batch {
                 state.subroleRead.insert(id)
                 if batch.subrole == kAXUnknownSubrole { state.unknownSubrole.insert(id) }
+                if let subrole = batch.subrole, dialogSubroles.contains(subrole) { state.dialogs.insert(id) }
             }
             if needsTitle.contains(id) {
                 let title = batch.map { $0.title ?? "" } ?? AXHelpers.title(of: ax)
@@ -322,6 +351,15 @@ enum WindowEnumerator {
             }
             if (batch.map(\.minimized) ?? AXHelpers.attribute(kAXMinimizedAttribute, of: ax) as? Bool) == true {
                 state.minimized.insert(id)
+            }
+        }
+        // Only an app with a titled on-screen window its list leaves out can have a sheet worth hiding, so others cost nothing.
+        if !sheetCandidates.subtracting(state.axBacked).isEmpty {
+            for ax in list {
+                guard let parent = AXHelpers.windowID(of: ax), let sheet = AXHelpers.children(of: ax).last,
+                      AXHelpers.attribute(kAXRoleAttribute, of: sheet) as? String == kAXSheetRole,
+                      let id = AXHelpers.windowID(of: sheet), id != parent else { continue }
+                state.sheets[id] = parent
             }
         }
         return state
@@ -505,14 +543,16 @@ enum WindowEnumerator {
         return (labels, order, currentSpaces)
     }
 
-    /// The windows Switch can list, and the id of every window in the CG list.
-    private static func enumerate(option: CGWindowListOption, _ sweep: Sweep) -> (listed: [WindowInfo], all: Set<CGWindowID>) {
+    /// The windows Switch can list, the id of every window in the CG list, and the listed ones too small
+    /// to keep unless AX says they're dialogs.
+    private static func enumerate(option: CGWindowListOption, _ sweep: Sweep) -> (listed: [WindowInfo], all: Set<CGWindowID>, smallUntitled: Set<CGWindowID>) {
         guard let raw = CGWindowListCopyWindowInfo(option, kCGNullWindowID) as? [[String: Any]] else {
-            return ([], [])
+            return ([], [], [])
         }
         var out: [WindowInfo] = []
         var seenIDs: Set<CGWindowID> = []
         var all: Set<CGWindowID> = []
+        var smallUntitled: Set<CGWindowID> = []
         for d in raw {
             if let id = d[kCGWindowNumber as String] as? CGWindowID { all.insert(id) }
             let appName = d[kCGWindowOwnerName as String] as? String ?? ""
@@ -532,9 +572,10 @@ enum WindowEnumerator {
             // Stage Manager reports tiny bounds for real off-stage windows, so titled or AX-seen ones skip the size check (#99).
             if !meetsListSize(bounds.size, titled: true)
                 && !(sweep.stageManager && (!title.isEmpty || AXWindowCache.element(for: id) != nil)) { continue }
-            if title.isEmpty && sweep.titlesReliable && !meetsListSize(bounds.size, titled: false) { continue }
+            let small = title.isEmpty && sweep.titlesReliable && !meetsListSize(bounds.size, titled: false)
             if alpha <= 0 && app?.isHidden != true { continue }
             guard seenIDs.insert(id).inserted else { continue }
+            if small { smallUntitled.insert(id) }
             out.append(WindowInfo(
                 id: id,
                 pid: pid,
@@ -546,6 +587,6 @@ enum WindowEnumerator {
                 isHosted: host != nil
             ))
         }
-        return (out, all)
+        return (out, all, smallUntitled)
     }
 }
