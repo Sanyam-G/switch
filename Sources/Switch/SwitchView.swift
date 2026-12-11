@@ -105,6 +105,9 @@ struct SwitchView: View {
 
     private var showHeader: Bool { model.showsHeader }
 
+    /// Behind a thumbnail or icon. The dark theme's strength turns into heavy grey frames on the light material.
+    private var thumbnailWell: Color { Color.black.opacity(colorScheme == .dark ? 0.22 : 0.08) }
+
     /// The header and hint strip text starts where the content does: a tile's edge in the grid, a row's icon in the list.
     private var chromeInset: CGFloat {
         isSpaceMode || prefs.verticalList
@@ -384,7 +387,7 @@ struct SwitchView: View {
 
         return VStack(alignment: .leading, spacing: PickerLayout.tileTitleSpacing) {
             ZStack {
-                Color.black.opacity(0.22)
+                thumbnailWell
                 if prefs.showThumbnails, let img = model.thumbnails[window.id] {
                     Image(nsImage: img)
                         .resizable()
@@ -518,7 +521,7 @@ struct SwitchView: View {
                             .aspectRatio(contentMode: .fit)
                             .frame(width: PickerLayout.listPreviewSize.width, height: PickerLayout.listPreviewSize.height)
                     } else {
-                        Color.black.opacity(0.22)
+                        thumbnailWell
                             .frame(width: PickerLayout.listPreviewSize.width, height: PickerLayout.listPreviewSize.height)
                     }
                 }
