@@ -2,6 +2,8 @@ import AppKit
 import SwiftUI
 
 struct AboutView: View {
+    @ObservedObject private var prefs = SwitchPreferences.shared
+
     var body: some View {
         VStack(spacing: 16) {
             Spacer(minLength: 0)
@@ -10,6 +12,7 @@ struct AboutView: View {
                     .resizable()
                     .frame(width: 96, height: 96)
                     .shadow(color: .black.opacity(0.35), radius: 8, y: 4)
+                    .accessibilityHidden(true)
             }
             VStack(spacing: 4) {
                 Text("Switch")
@@ -44,8 +47,8 @@ struct AboutView: View {
                         .font(.system(size: 11, weight: .medium))
                         .padding(.horizontal, 12)
                         .padding(.vertical, 5)
-                        .background(Color.accentColor.opacity(0.14))
-                        .foregroundStyle(Color.accentColor)
+                        .background(prefs.accent.color.opacity(0.14))
+                        .foregroundStyle(prefs.accent.color)
                         .clipShape(Capsule())
                 }
                 .buttonStyle(.plain)

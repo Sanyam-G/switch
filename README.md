@@ -74,6 +74,14 @@ Settings → Picker → Excluded apps. Hide windows from specific apps. Excluded
 
 Menu bar apps are left out. Settings → Picker → Always include apps lists their windows anyway, matched by part of the app name.
 
+## Apps with no windows
+
+Settings → Picker → Windows → Include apps with no windows lists running Dock apps that have no open window, so you can switch to one or quit it with ⇧⌘Q. Leave out Finder with no windows keeps Finder off the list until it has a window.
+
+## Displays
+
+Settings → Picker → Displays → Show picker on. Mouse opens the picker on the screen under the cursor, Active on the screen with the frontmost app's window, and Primary on your main display. Only windows on the picker's display lists just that screen's windows, and Move the cursor to the window jumps the pointer when you pick a window on another display.
+
 ## Sticky mode
 
 Settings → Picker → Sticky picker. Release ⌘ to keep the picker open. ↵ to switch, Esc to cancel. Settings → General → Hotkeys → Toggle sticky binds a separate hotkey that flips sticky on or off at runtime. Settings → General → Hotkeys → Open sticky binds hotkeys that always open it sticky.
