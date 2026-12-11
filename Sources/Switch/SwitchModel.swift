@@ -383,6 +383,14 @@ final class SwitchModel: ObservableObject {
             WindowStore.shared.refresh { snap in
                 guard let self, self.visible, self.armGeneration == gen, !self.quitPIDs.contains(target.pid) else { return }
                 let listed = Set(snap.windows.allWindows.map(\.id))
+                guard listed.contains(target.id) else {
+                    // Gone. The arm's sweep, started before the close, can have listed the tile again: take it back out.
+                    guard self.windows.contains(where: { $0.id == target.id }) else { return }
+                    let keepID = self.selectedWindow?.id
+                    self.removeFromPicker { $0.id == target.id }
+                    if self.visible, let keepID, let i = self.filteredWindows.firstIndex(where: { $0.id == keepID }) { self.selected = i }
+                    return
+                }
                 let restored = self.windows.restoring(target, at: index, live: listed)
                 guard restored.count != self.windows.count else { return }
                 // Back on the tile only if the selection hasn't moved since the close.
