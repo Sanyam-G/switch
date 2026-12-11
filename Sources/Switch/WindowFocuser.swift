@@ -201,6 +201,16 @@ enum AXHelpers {
         return _AXUIElementGetWindow(element, &id) == .success && id != 0 ? id : nil
     }
 
+    /// The window a focused window's tile belongs to: a sheet's parent, otherwise the window itself.
+    /// Focus lands on a Save sheet before any sweep has seen it, so MRU can't wait for the sweep to say it's a sheet.
+    static func tileWindowID(of element: AXUIElement) -> CGWindowID? {
+        guard let id = windowID(of: element) else { return nil }
+        guard attribute(kAXRoleAttribute, of: element) as? String == kAXSheetRole,
+              let parent = attribute(kAXParentAttribute, of: element), CFGetTypeID(parent) == AXUIElementGetTypeID(),
+              let parentID = windowID(of: parent as! AXUIElement), parentID != id else { return id }
+        return parentID
+    }
+
     /// The element the sweep cached for this window, only while it still reports this window's id.
     /// Nil for a destroyed window, a stale handle or one that answers for another window.
     static func cachedElement(for window: WindowInfo) -> AXUIElement? {

@@ -219,24 +219,25 @@ enum WindowEnumerator {
         let metadata = spaceMetadata(cid: cid)
         let titlesReliable = sweep.titlesReliable
         let overlayFilter = Perf.begin("Overlay filter")
-        // An untitled on-screen window AX doesn't list, from an app whose other windows AX does list,
+        // Small untitled windows stay out unless AX calls them a dialog, as it does About panels and Sparkle's alerts.
+        let smallUntitled = smallOnScreen.union(smallEverywhere).subtracting(ax.dialogs)
+        // An untitled on-screen window AX doesn't list, from an app whose other listed windows AX does list,
         // is an overlay: Notes' find highlight (#152), in-process border windows (#154).
-        let axPIDs = Set(rawEverything.filter { ax.axBacked.contains($0.id) }.map(\.pid))
+        let axPIDs = Set(rawEverything.filter { ax.axBacked.contains($0.id) && !smallUntitled.contains($0.id) }.map(\.pid))
         let untitled: Set<CGWindowID> = titlesReliable ? Set(rawOnScreen.filter {
             $0.title.isEmpty && !ax.axBacked.contains($0.id) && axPIDs.contains($0.pid)
         }.map(\.id)) : []
         // Chromium's find bar is a titled borderless child window, AX subrole AXUnknown (#186).
         // The AX pass already read the subrole of the windows it listed; ask the cache only for the rest.
         let overlays = untitled.union(ax.overlays).union(rawEverything.filter { w in
-            chromiumBundles.contains(where: { w.bundleID?.hasPrefix($0) == true })
+            !smallUntitled.contains(w.id) && chromiumBundles.contains(where: { w.bundleID?.hasPrefix($0) == true })
                 && (ax.subroleRead.contains(w.id) ? ax.unknownSubrole.contains(w.id)
                     : AXWindowCache.element(for: w.id).flatMap { AXHelpers.attribute(kAXSubroleAttribute, of: $0) as? String } == kAXUnknownSubrole)
         }.map(\.id))
         // A sheet is part of its parent's tile: picking the parent brings the sheet with it.
         let sheets = rememberSheets(ax.sheets, live: everyID)
         WindowMRU.foldSheets(into: sheets)
-        // Small untitled windows stay out unless AX calls them a dialog, as it does About panels and Sparkle's alerts.
-        let unlisted = overlays.union(sheets.keys).union(smallOnScreen.union(smallEverywhere).subtracting(ax.dialogs))
+        let unlisted = overlays.union(sheets.keys).union(smallUntitled)
         if let overlayFilter {
             Perf.signposter.endInterval("Overlay filter", overlayFilter, "\(unlisted.count) dropped")
         }

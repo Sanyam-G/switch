@@ -147,7 +147,7 @@ final class FocusTracker {
         // Our own windows aren't listed.
         guard pid != ProcessInfo.processInfo.processIdentifier,
               let element = AXHelpers.attribute(kAXFocusedWindowAttribute, of: AXHelpers.appElement(for: pid)),
-              let id = AXHelpers.windowID(of: element as! AXUIElement) else { return }
+              let id = AXHelpers.tileWindowID(of: element as! AXUIElement) else { return }
         WindowMRU.touch(id, at: at)
     }
 }
@@ -161,7 +161,7 @@ private let focusObserverCallback: AXObserverCallback = { _, element, notificati
     defer {
         if let interval { Perf.signposter.endInterval("Focus callback", interval, "main \(pthread_main_np() != 0)") }
     }
-    if let id = AXHelpers.windowID(of: element) {
+    if let id = AXHelpers.tileWindowID(of: element) {
         WindowMRU.touch(id)
     }
 }
