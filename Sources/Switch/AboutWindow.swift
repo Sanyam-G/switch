@@ -1,49 +1,9 @@
 import AppKit
 import SwiftUI
 
-@MainActor
-final class AboutWindow {
-    static let shared = AboutWindow()
-    private var window: NSWindow?
-    private init() {}
-
-    func show() {
-        // Stays .accessory, same reason as SettingsWindow.
-        if window == nil {
-            let host = NSHostingController(rootView: AboutView())
-            let win = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 380, height: 360),
-                styleMask: [.titled, .closable],
-                backing: .buffered,
-                defer: false
-            )
-            win.title = "About Switch"
-            win.contentMinSize = NSSize(width: 380, height: 360)
-            win.contentViewController = host
-            win.center()
-            win.isReleasedWhenClosed = false
-            win.delegate = AboutWindowDelegate.shared
-            window = win
-        }
-        NSApp.activate()
-        window?.makeKeyAndOrderFront(nil)
-        window?.orderFrontRegardless()
-    }
-
-    func handleClose() {
-        window = nil
-        demoteIfNoWindows()
-    }
-}
-
-private final class AboutWindowDelegate: NSObject, NSWindowDelegate {
-    static let shared = AboutWindowDelegate()
-    func windowWillClose(_ notification: Notification) {
-        Task { @MainActor in AboutWindow.shared.handleClose() }
-    }
-}
-
 struct AboutView: View {
+    @ObservedObject private var prefs = SwitchPreferences.shared
+
     var body: some View {
         VStack(spacing: 16) {
             Spacer(minLength: 0)
@@ -52,23 +12,24 @@ struct AboutView: View {
                     .resizable()
                     .frame(width: 96, height: 96)
                     .shadow(color: .black.opacity(0.35), radius: 8, y: 4)
+                    .accessibilityHidden(true)
             }
             VStack(spacing: 4) {
                 Text("Switch")
                     .font(.system(size: 22, weight: .semibold))
                 Text("Version \(BuildInfo.versionLine)")
                     .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.textSecondary)
                 if let stamp = BuildInfo.stamp {
                     Text(stamp)
                         .font(.system(size: 10, design: .monospaced))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(Theme.textTertiary)
                         .textSelection(.enabled)
                 }
             }
             Text("Keyboard-driven window switcher for macOS.")
                 .font(.system(size: 12))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.textSecondary)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 24)
 
@@ -78,27 +39,31 @@ struct AboutView: View {
                 AboutPill(title: "☕ Coffee", url: "https://www.paypal.com/paypalme/sanyamg0")
             }
 
-            Button {
-                NotificationCenter.default.post(name: .switchCheckForUpdates, object: nil)
-            } label: {
-                Text("Check for Updates")
-                    .font(.system(size: 11, weight: .medium))
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 5)
-                    .background(Color.accentColor.opacity(0.14))
-                    .foregroundStyle(Color.accentColor)
-                    .clipShape(Capsule())
+            HStack(spacing: 8) {
+                Button {
+                    AppDelegate.shared?.sparkleUpdater?.checkForUpdates()
+                } label: {
+                    Text("Check for updates…")
+                        .font(.system(size: 11, weight: .medium))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 5)
+                        .background(prefs.accent.color.opacity(0.14))
+                        .foregroundStyle(prefs.accent.color)
+                        .clipShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                CopyDiagnosticsButton()
             }
-            .buttonStyle(.plain)
 
             Spacer(minLength: 0)
             Text("© 2026 Sanyam Garg")
                 .font(.system(size: 10))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(Theme.textTertiary)
                 .padding(.bottom, 12)
         }
         .frame(width: 380, height: 340)
         .padding(.vertical, 8)
+        .themedText()
     }
 }
 
@@ -110,9 +75,58 @@ private struct AboutPill: View {
             .font(.system(size: 11, weight: .medium))
             .padding(.horizontal, 11)
             .padding(.vertical, 5)
-            .background(Color.primary.opacity(0.06))
+            .background(Theme.subtleFill)
             .foregroundStyle(.primary)
             .clipShape(Capsule())
+    }
+}
+
+/// For bug reports (#211, #198, #217): puts version, permissions and recent logs on the pasteboard.
+private struct CopyDiagnosticsButton: View {
+    private enum Phase { case idle, collecting, copied }
+    @State private var phase = Phase.idle
+    @State private var resetWork: DispatchWorkItem?
+
+    var body: some View {
+        Button {
+            guard phase != .collecting else { return }
+            resetWork?.cancel()
+            phase = .collecting
+            Diagnostics.copy {
+                phase = .copied
+                let work = DispatchWorkItem { phase = .idle }
+                resetWork = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: work)
+            }
+        } label: {
+            // The widest label sizes the capsule, so it doesn't change width between phases.
+            ZStack {
+                label("Copy diagnostics", symbol: nil).hidden()
+                switch phase {
+                case .idle: label("Copy diagnostics", symbol: nil)
+                case .collecting: label("Collecting…", symbol: nil)
+                case .copied: label("Copied", symbol: "checkmark")
+                }
+            }
+            .font(.system(size: 11, weight: .medium))
+            .padding(.horizontal, 12)
+            .padding(.vertical, 5)
+            .background(Theme.subtleFill)
+            .foregroundStyle(phase == .collecting ? Theme.textSecondary : Theme.text)
+            .clipShape(Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .help("Copies Switch's version, permissions and recent log lines for a bug report. No window titles or typed keys.")
+        .accessibilityLabel(phase == .copied ? "Diagnostics copied" : "Copy diagnostics")
+        .accessibilityHint("Copies Switch's version, permissions and recent log lines for a bug report.")
+    }
+
+    private func label(_ text: String, symbol: String?) -> some View {
+        HStack(spacing: 4) {
+            if let symbol { Image(systemName: symbol).font(.system(size: 10, weight: .semibold)) }
+            Text(text)
+        }
     }
 }
 

@@ -5,6 +5,8 @@ final class StatusBarController {
     private var item: NSStatusItem
     /// Why hotkeys aren't working, if they aren't (#198). Kept here so a recreated item shows it too.
     private var warning: String?
+    /// Shown in place of the icon for a moment after Copy diagnostics.
+    private var flashSymbol: String?
 
     init() {
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -14,8 +16,9 @@ final class StatusBarController {
 
     private func configure(_ item: NSStatusItem) {
         if let button = item.button {
-            let img = NSImage(systemSymbolName: warning == nil ? "square.on.square" : "exclamationmark.triangle",
-                              accessibilityDescription: "Switch")
+            let symbol = flashSymbol ?? (warning == nil ? "square.on.square" : "exclamationmark.triangle")
+            let img = NSImage(systemSymbolName: symbol,
+                              accessibilityDescription: warning.map { "Switch: \($0)" } ?? "Switch")
             img?.isTemplate = true
             button.image = img
             button.toolTip = warning
@@ -30,6 +33,12 @@ final class StatusBarController {
             let note = NSMenuItem(title: warning, action: nil, keyEquivalent: "")
             note.isEnabled = false
             menu.addItem(note)
+            // Offer the pane the warning names; Secure Input is not fixed there.
+            if warning.contains("Accessibility") {
+                let open = NSMenuItem(title: "Open Accessibility settings…", action: #selector(openAccessibility), keyEquivalent: "")
+                open.target = self
+                menu.addItem(open)
+            }
         }
 
         menu.addItem(.separator())
@@ -37,6 +46,15 @@ final class StatusBarController {
         let about = NSMenuItem(title: "About Switch", action: #selector(openAbout), keyEquivalent: "")
         about.target = self
         menu.addItem(about)
+
+        let updates = NSMenuItem(title: "Check for updates…", action: #selector(checkForUpdates), keyEquivalent: "")
+        updates.target = self
+        menu.addItem(updates)
+
+        let diagnostics = NSMenuItem(title: "Copy diagnostics", action: #selector(copyDiagnostics), keyEquivalent: "")
+        diagnostics.target = self
+        diagnostics.toolTip = "Copies Switch's version, permissions and recent log lines for a bug report."
+        menu.addItem(diagnostics)
 
         let settings = NSMenuItem(title: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
         settings.target = self
@@ -69,7 +87,31 @@ final class StatusBarController {
         configure(item)
     }
 
-    @objc private func openSettings() { SettingsWindow.shared.show() }
+    @objc private func openSettings() { UtilityWindow.settings.show() }
 
-    @objc private func openAbout() { AboutWindow.shared.show() }
+    @objc private func openAbout() { UtilityWindow.about.show() }
+
+    @objc private func checkForUpdates() {
+        AppDelegate.shared?.sparkleUpdater?.checkForUpdates()
+    }
+
+    // The menu is gone by the time the report is ready, so the icon shows an ellipsis, then a checkmark.
+    @objc private func copyDiagnostics() {
+        setFlash("ellipsis")
+        Diagnostics.copy { [weak self] in
+            self?.setFlash("checkmark")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                MainActor.assumeIsolated {
+                    if self?.flashSymbol == "checkmark" { self?.setFlash(nil) }
+                }
+            }
+        }
+    }
+
+    private func setFlash(_ symbol: String?) {
+        flashSymbol = symbol
+        configure(item)
+    }
+
+    @objc private func openAccessibility() { NSWorkspace.shared.open(OnboardingModel.accessibilitySettingsURL) }
 }

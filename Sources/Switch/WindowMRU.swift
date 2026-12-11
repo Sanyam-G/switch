@@ -6,10 +6,30 @@ import Foundation
 enum WindowMRU {
     private static let lock = NSLock()
     private static var stamps: [CGWindowID: Date] = [:]
+    /// Sheet → parent, from the last sweep. A sheet takes focus while it's open, but the tile is its parent's.
+    private static var sheetParents: [CGWindowID: CGWindowID] = [:]
 
     static func touch(_ id: CGWindowID) {
         lock.lock(); defer { lock.unlock() }
-        stamps[id] = Date()
+        stamps[sheetParents[id] ?? id] = Date()
+    }
+
+    /// Stamps the time something happened rather than now, never moving a stamp back:
+    /// an answer that arrives late can't outrank a focus change recorded after the event.
+    static func touch(_ id: CGWindowID, at: Date) {
+        lock.lock(); defer { lock.unlock() }
+        let id = sheetParents[id] ?? id
+        stamps[id] = max(stamps[id] ?? at, at)
+    }
+
+    /// Moves a sheet's stamp, from focus that landed before the sweep saw the sheet, to its parent.
+    static func foldSheets(into parents: [CGWindowID: CGWindowID]) {
+        lock.lock(); defer { lock.unlock() }
+        sheetParents = parents
+        for (sheet, parent) in parents {
+            guard let stamp = stamps.removeValue(forKey: sheet) else { continue }
+            stamps[parent] = max(stamps[parent] ?? stamp, stamp)
+        }
     }
 
     /// Returns `windows` sorted by MRU descending. If `frontmost` is provided, it is pinned to position 0.

@@ -9,7 +9,11 @@ enum PickerLayout {
     /// Without a header the list keeps a little more air at the top.
     static func listTopPadding(showHeader: Bool) -> CGFloat { showHeader ? 10 : 14 }
     /// Pinned on the row: two text lines need 32pt, a preview 50pt, plus 6pt above and below.
-    static func listRowHeight(preview: Bool, icon: CGFloat) -> CGFloat { max(preview ? 50 : 32, icon) + 12 }
+    static func listRowHeight(preview: Bool, icon: CGFloat) -> CGFloat { max(preview ? listPreviewSize.height : 32, icon) + 12 }
+    static let listPreviewSize = CGSize(width: 88, height: 50)
+    static let listHorizontalPadding: CGFloat = 14
+    /// A list row's own inset, so its icon sits listHorizontalPadding + listRowInset from the panel edge.
+    static let listRowInset: CGFloat = 10
     static let gridSpacing: CGFloat = 14
     static let gridHorizontalPadding: CGFloat = 22
     static let gridTopPadding: CGFloat = 4
@@ -21,6 +25,8 @@ enum PickerLayout {
         min(1.5, (CGFloat(max(configured, 1)) / CGFloat(gridColumns(configured: configured, count: count))).squareRoot())
     }
     static let tilePadding: CGFloat = 9
+    /// Between a tile's thumbnail and the edge of its image area.
+    static let thumbnailInset: CGFloat = 6
     static let tileTitleSpacing: CGFloat = 7
     static let tileTitleHeight: CGFloat = 16
     /// A tile's height beyond its thumbnail.
@@ -98,6 +104,15 @@ struct SwitchView: View {
 
     private var showHeader: Bool { model.showsHeader }
 
+    private var thumbnailWell: Color { Theme.thumbnailWell }
+
+    /// The header and hint strip text starts where the content does: a tile's edge in the grid, a row's icon in the list.
+    private var chromeInset: CGFloat {
+        isSpaceMode || prefs.verticalList
+            ? PickerLayout.listHorizontalPadding + PickerLayout.listRowInset
+            : PickerLayout.gridHorizontalPadding
+    }
+
     private var isSpaceMode: Bool { model.mode == .spaces }
     private var animationsEnabled: Bool { !prefs.disableAnimations && !reduceMotion }
 
@@ -126,15 +141,9 @@ struct SwitchView: View {
             grid
             if prefs.showHintStrip { hintStrip }
         }
+        .themedText()
         .frame(width: model.panelSize.width, height: model.panelSize.height)
-        .background {
-            // SwiftUI materials don't sample behind the panel pre-Tahoe (#81).
-            if #available(macOS 26.0, *) {
-                Rectangle().fill(prefs.backgroundBlur.material)
-            } else {
-                VisualEffectBackdrop(material: prefs.backgroundBlur.nsMaterial, blendingMode: .behindWindow)
-            }
-        }
+        .background { PickerBackdrop(blur: prefs.backgroundBlur) }
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .scaleEffect(panelScale)
         .offset(y: panelYOffset)
@@ -160,20 +169,21 @@ struct SwitchView: View {
             if !model.filterText.isEmpty {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.textSecondary)
                 Text(model.filterText)
                     .font(.system(size: 14, weight: .medium, design: .monospaced))
                     .foregroundStyle(.primary)
             }
             Spacer()
             if prefs.showWindowCount && !model.filteredWindows.isEmpty {
-                Text(isSpaceMode ? "\(model.filteredWindows.count) spaces" : "\(model.filteredWindows.count)")
+                let n = model.filteredWindows.count
+                Text(isSpaceMode ? "\(n) \(n == 1 ? "Space" : "Spaces")" : "\(n)")
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(Theme.textSecondary)
                     .monospacedDigit()
             }
         }
-        .padding(.horizontal, 22)
+        .padding(.horizontal, chromeInset)
         .frame(height: PickerLayout.headerHeight)
     }
 
@@ -193,7 +203,7 @@ struct SwitchView: View {
                                         .id(w.id)
                                 }
                             }
-                            .padding(.horizontal, 14)
+                            .padding(.horizontal, PickerLayout.listHorizontalPadding)
                             .padding(.vertical, 1) // room for the selection ring's stroke
                         } else {
                             LazyVGrid(columns: gridColumns, spacing: PickerLayout.gridSpacing) {
@@ -235,10 +245,10 @@ struct SwitchView: View {
         VStack(spacing: 8) {
             Image(systemName: model.filterText.isEmpty ? "rectangle.stack" : "magnifyingglass")
                 .font(.system(size: 20, weight: .medium))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(Theme.textTertiary)
             Text(model.filterText.isEmpty ? "No windows" : "No matches")
                 .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.textSecondary)
         }
         .transition(.scale(scale: 0.98).combined(with: .opacity))
     }
@@ -249,14 +259,14 @@ struct SwitchView: View {
             hintRow(optional: true)
             hintRow(optional: false)
         }
-        .padding(.horizontal, 22)
+        .padding(.horizontal, chromeInset)
         .frame(height: PickerLayout.hintStripHeight)
-        .background(Color.black.opacity(0.18))
+        .background(Theme.hintStrip)
     }
 
     private func hintRow(optional: Bool) -> some View {
         HStack(spacing: 18) {
-            hint("↵", isSpaceMode ? "switch space" : "switch")
+            hint("↵", isSpaceMode ? "go to Space" : "switch")
             hint(navKey, "navigate")
             if optional && prefs.shiftTapReverses { hint("⇧", "reverse") }
             if !isSpaceMode { hint(closeKey, "close") }
@@ -283,10 +293,12 @@ struct SwitchView: View {
                 model.close(window)
             }
             stoplight(color: Color(red: 1.0, green: 0.74, blue: 0.20), symbol: "minus", label: "Minimize") {
-                AXHelpers.press(kAXMinimizeButtonAttribute, of: window)
+                guard AXHelpers.press(kAXMinimizeButtonAttribute, of: window) else { return NSSound.beep() }
+                model.pickerResizedWindow.send((window.id, true))
             }
             stoplight(color: Color(red: 0.30, green: 0.78, blue: 0.34), symbol: "plus", label: "Zoom") {
-                AXHelpers.press(kAXZoomButtonAttribute, of: window)
+                guard AXHelpers.press(kAXZoomButtonAttribute, of: window) else { return NSSound.beep() }
+                model.pickerResizedWindow.send((window.id, false))
             }
             if prefs.showQuitButton {
                 stoplight(color: Color(red: 0.66, green: 0.43, blue: 0.94), symbol: "power", label: "Quit \(window.appName)") {
@@ -344,11 +356,11 @@ struct SwitchView: View {
                 .padding(.vertical, 1)
                 .background(
                     RoundedRectangle(cornerRadius: 3, style: .continuous)
-                        .fill(Color.primary.opacity(0.10))
+                        .fill(Theme.keyCap)
                 )
             Text(label)
                 .font(.system(size: 11))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.textSecondary)
         }
         .fixedSize()
         .help(label)
@@ -366,12 +378,12 @@ struct SwitchView: View {
 
         return VStack(alignment: .leading, spacing: PickerLayout.tileTitleSpacing) {
             ZStack {
-                Color.black.opacity(0.22)
+                thumbnailWell
                 if prefs.showThumbnails, let img = model.thumbnails[window.id] {
                     Image(nsImage: img)
                         .resizable()
                         .aspectRatio(contentMode: .fit)
-                        .padding(6)
+                        .padding(PickerLayout.thumbnailInset)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .transition(.opacity)
                 } else if let icon {
@@ -423,10 +435,10 @@ struct SwitchView: View {
                 if !window.title.isEmpty {
                     Text("·")
                         .font(.system(size: 12))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(Theme.textTertiary)
                     Text(titleFirst ? window.appName : window.title)
                         .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.textSecondary)
                         .lineLimit(1)
                 }
                 Spacer(minLength: 0)
@@ -472,7 +484,7 @@ struct SwitchView: View {
                 if !window.title.isEmpty {
                     Text(titleFirst ? window.appName : window.title)
                         .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.textSecondary)
                         .lineLimit(1)
                 }
             }
@@ -498,16 +510,16 @@ struct SwitchView: View {
                         Image(nsImage: img)
                             .resizable()
                             .aspectRatio(contentMode: .fit)
-                            .frame(width: 88, height: 50)
+                            .frame(width: PickerLayout.listPreviewSize.width, height: PickerLayout.listPreviewSize.height)
                     } else {
-                        Color.black.opacity(0.22)
-                            .frame(width: 88, height: 50)
+                        thumbnailWell
+                            .frame(width: PickerLayout.listPreviewSize.width, height: PickerLayout.listPreviewSize.height)
                     }
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
             }
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, PickerLayout.listRowInset)
         .frame(height: PickerLayout.listRowHeight(preview: prefs.showThumbnails && prefs.verticalShowPreview, icon: prefs.appIconSize))
         .frame(maxWidth: .infinity, alignment: .leading)
         .modifier(SelectionChrome(selected: selected, hovered: hovered, cornerRadius: 8, accent: prefs.accent.color, namespace: selectionNS, selectedValue: model.selected, animated: animationsEnabled))
@@ -564,7 +576,7 @@ private struct SelectionChrome: ViewModifier {
                 ZStack {
                     if hovered && !selected {
                         RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                            .fill(Color.primary.opacity(0.06))
+                            .fill(Theme.rowHover)
                     }
                     if selected {
                         RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)

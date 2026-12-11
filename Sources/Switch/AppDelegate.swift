@@ -5,10 +5,6 @@ import IOKit
 import SwiftUI
 import Sparkle
 
-extension Notification.Name {
-    static let switchCheckForUpdates = Notification.Name("switch.checkForUpdates")
-}
-
 final class AppDelegate: NSObject, NSApplicationDelegate {
     // Under the SwiftUI lifecycle NSApp.delegate is SwiftUI's own wrapper, so casting it to AppDelegate finds nothing (#127).
     private(set) static weak var shared: AppDelegate?
@@ -32,26 +28,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var onboardingWindow: NSWindow?
     private var focusTracker: FocusTracker?
     private var servicesStarted = false
-    private var permsTimer: Timer?
-    private var armedWatchdog: Timer?
+    private var watchdog: Timer?
     private var clickAwayMonitor: Any?
     private var pendingPresent: DispatchWorkItem?
+    /// The menu bar warning last logged, so each change is logged once.
+    private var loggedWarning: String?
     private var cancellables: Set<AnyCancellable> = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        #if DEBUG
+        DebugSnapshot.runIfRequested()
+        #endif
         NSApp.setActivationPolicy(.accessory)
         AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.5)
+        Diagnostics.markLaunch()
+        HotkeyManager.log.notice("Switch \(BuildInfo.versionLine, privacy: .public) launched, Accessibility \(AXIsProcessTrusted()), Screen Recording \(CGPreflightScreenCaptureAccess())")
 
         let model = SwitchModel()
         let window = SwitcherWindow(model: model)
         let hotkey = HotkeyManager()
 
         // Most tap callbacks force a pending picker onto screen before acting.
-        let present: () -> Void = { [weak self] in self?.presentNowIfPending(window: window) }
+        let present: () -> Void = { [weak self] in self?.presentNowIfPending() }
 
         hotkey.onArm = { [weak self] style in
             model.arm(style)
-            self?.schedulePresent(window: window)
+            window.prepare()
+            self?.schedulePresent()
         }
         hotkey.onAdvance = { reverse, clamp in
             present()
@@ -70,8 +73,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let cancelAndDismiss: () -> Void = { [weak self] in self?.finish(commit: false) }
         hotkey.onCancel = cancelAndDismiss
         model.cancelAndDismiss = cancelAndDismiss
+        // Closes from outside the picker say why, so a log shows what ended an arm (#211).
+        let cancelBecause: (String) -> Void = { reason in
+            if model.visible { HotkeyManager.log.notice("closing the picker: \(reason, privacy: .public)") }
+            cancelAndDismiss()
+        }
         hotkey.onCloseSelected = { present(); model.closeSelected() }
-        hotkey.onCloseSelectedApp = { present(); model.closeSelectedApp() }
+        hotkey.onQuitSelected = { present(); model.quitSelected() }
         hotkey.onHideSelected = { present(); model.hideSelected() }
         hotkey.onNavigate = { present(); model.navigate(direction: $0) }
         hotkey.onPickIndex = { present(); model.pickIndex($0) }
@@ -109,42 +117,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.window = window
         self.statusBar = StatusBarController()
         self.onboardingModel = OnboardingModel()
-        self.focusTracker = FocusTracker()
+        let focusTracker = FocusTracker()
+        focusTracker.onWindowEvent = { [weak model] in
+            MainActor.assumeIsolated { model?.refreshSoon() }
+        }
+        self.focusTracker = focusTracker
 
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(handleCheckForUpdates),
-            name: .switchCheckForUpdates, object: nil
-        )
         _ = updaterController
 
         // Hotkeys need only Accessibility; a missing or reset Screen Recording grant just loses thumbnails (#198).
         startServicesIfNeeded()
         if !OnboardingModel.requiredGranted { showOnboarding() }
 
-        // Background poll: as soon as Accessibility is granted, install the tap.
-        permsTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] timer in
-            guard let self else { return }
-            if self.servicesStarted {
-                timer.invalidate()
-                self.permsTimer = nil
-            } else {
-                self.startServicesIfNeeded()
-            }
-        }
-
-        // Watchdog: armed with no panel visible means the tap is consuming keystrokes
-        // for a picker that doesn't exist (the "keyboard stops working until Switch
-        // quits" report). Clear it. model.arm sets visible before scheduling the present.
-        armedWatchdog = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+        // Watchdog: installs the tap as soon as Accessibility is granted. Armed with no panel on screen
+        // means the tap is consuming keystrokes for a picker that doesn't exist (the "keyboard stops
+        // working until Switch quits" report), so clear it, and HotkeyManager.checkArm lets go of an arm
+        // whose release never came. model.arm sets visible before scheduling the present.
+        watchdog = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                self.statusBar?.setWarning(Self.hotkeyWarning())
-                guard let hotkey = self.hotkey, let model = self.model else { return }
+                self.startServicesIfNeeded()
+                let trusted = AXIsProcessTrusted()
+                if self.servicesStarted { self.hotkey?.syncTap(trusted: trusted) }
+                let tapMissing = self.servicesStarted && self.hotkey?.tapIsMissing(trusted: trusted) == true
+                let warning = Self.hotkeyWarning(tapMissing: tapMissing)
+                if warning != self.loggedWarning {
+                    // Only fixed text and the Secure Input app's name.
+                    HotkeyManager.log.notice("menu bar warning: \(warning ?? "none", privacy: .public)")
+                    self.loggedWarning = warning
+                }
+                self.statusBar?.setWarning(warning)
+                guard let hotkey = self.hotkey, let model = self.model, let window = self.window else { return }
                 guard hotkey.isArmed else { return }
+                let orderedIn = window.isVisible
+                let unoccluded = window.occlusionState.contains(.visible)
+                hotkey.logLongArm(orderedIn: orderedIn, unoccluded: unoccluded)
                 if !model.visible {
-                    hotkey.clearShownArm()
+                    if hotkey.clearShownArm() { HotkeyManager.logDisarm(.noPicker) }
+                } else if self.pendingPresent == nil && !orderedIn {
+                    // Off screen with model.visible set. The likely cause is Switch being hidden, which is unproven (#211).
+                    HotkeyManager.log.error("picker open but not on screen, closing it")
+                    Diagnostics.count(.pickerOffScreen)
+                    cancelAndDismiss()
                 } else {
-                    hotkey.recoverIfReleaseWasMissed()
+                    hotkey.checkArm(hidden: self.pendingPresent == nil && !unoccluded)
                 }
             }
         }
@@ -153,7 +169,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             forName: .switchRecorderBegan, object: nil, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
-                if self?.model?.visible == true { cancelAndDismiss() }
+                if self?.model?.visible == true { cancelBecause("shortcut recording started") }
                 self?.hotkey?.setSuspended(true)
             }
         }
@@ -166,16 +182,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Nothing releases ⌘ across sleep, lock or a user switch: on return the watchdog would commit the
         // stale selection, and a sticky picker would keep eating keys (#211).
         let ws = NSWorkspace.shared.notificationCenter
-        for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification,
-                     NSWorkspace.sessionDidResignActiveNotification] {
+        for (name, reason) in [(NSWorkspace.willSleepNotification, "Mac going to sleep"),
+                               (NSWorkspace.screensDidSleepNotification, "displays went to sleep"),
+                               (NSWorkspace.sessionDidResignActiveNotification, "user switched away")] {
             ws.addObserver(forName: name, object: nil, queue: .main) { _ in
-                MainActor.assumeIsolated { cancelAndDismiss() }
+                MainActor.assumeIsolated { cancelBecause(reason) }
             }
         }
         DistributedNotificationCenter.default().addObserver(
             forName: NSNotification.Name("com.apple.screenIsLocked"), object: nil, queue: .main
         ) { _ in
-            MainActor.assumeIsolated { cancelAndDismiss() }
+            MainActor.assumeIsolated { cancelBecause("screen locked") }
         }
 
         // A click in another app while the picker floats (sticky mode) should
@@ -186,7 +203,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.model?.visible == true else { return }
-                cancelAndDismiss()
+                cancelBecause("click in another app")
             }
         }
     }
@@ -203,9 +220,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
+    /// For Copy diagnostics. No hotkey state before Accessibility lets the tap start.
+    var diagnosticsState: (hotkeys: HotkeyManager.DiagnosticsState?, warning: String?) {
+        (servicesStarted ? hotkey?.diagnosticsState : nil, loggedWarning)
+    }
+
     /// Shown in the menu bar when macOS keeps keys from reaching the tap (#198).
-    private static func hotkeyWarning() -> String? {
+    private static func hotkeyWarning(tapMissing: Bool) -> String? {
         if !AXIsProcessTrusted() { return "Hotkeys off: Accessibility is not granted" }
+        // Granted but refused. A stale grant after an update is one cause, and re-adding Switch fixed that (#167).
+        if tapMissing { return "Hotkeys off: macOS refused them. Re-adding Switch in Accessibility may help" }
         guard IsSecureEventInputEnabled() else { return nil }
         let root = IORegistryGetRootEntry(kIOMainPortDefault)
         defer { IOObjectRelease(root) }
@@ -216,31 +240,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return "Hotkeys paused: Secure Input is on in \(app)"
     }
 
-    private func schedulePresent(window: SwitcherWindow) {
-        pendingPresent?.cancel()
-        let work = DispatchWorkItem { [weak self, weak window] in
+    private func schedulePresent() {
+        cancelPendingPresent()
+        let work = DispatchWorkItem { [weak self] in
             self?.pendingPresent = nil
-            window?.present()
+            self?.window?.present()
         }
         pendingPresent = work
         let ms = SwitchPreferences.storedActivationDelay
         DispatchQueue.main.asyncAfter(deadline: .now() + ms / 1000.0, execute: work)
     }
 
-    private func presentNowIfPending(window: SwitcherWindow) {
-        guard let pending = pendingPresent else { return }
-        pending.cancel()
-        pendingPresent = nil
-        window.present()
+    private func presentNowIfPending() {
+        guard pendingPresent != nil else { return }
+        cancelPendingPresent()
+        window?.present()
     }
 
     /// Every way the picker closes. clearShownArm leaves alone an arm the tap made after this one,
     /// so a stale close can't strand a fresh picker with nothing armed.
     @MainActor private func finish(commit: Bool, stickyQuickTap: Bool = false) {
+        let interval = Perf.begin("Finish")
+        if model?.visible == true {
+            let keys = hotkey?.keysTakenThisArm ?? 0
+            HotkeyManager.log.notice("\(commit ? "commit" : "cancel", privacy: .public)\(stickyQuickTap ? " (sticky quick tap)" : "", privacy: .public), picker \(self.pendingPresent == nil ? "shown" : "not shown yet", privacy: .public), open \(self.model?.msSinceArm ?? 0) ms, keys taken \(keys)")
+        }
         cancelPendingPresent()
         hotkey?.clearShownArm()
-        if commit { model?.commit(stickyQuickTap: stickyQuickTap) } else { model?.cancel() }
+        // Off screen first, so the picker goes on release and doesn't sit frozen through commit's AX calls.
+        // The panel never activates or becomes key, so this changes nothing the focus path depends on.
         window?.dismiss()
+        if commit { model?.commit(stickyQuickTap: stickyQuickTap) } else { model?.cancel() }
+        if let interval { Perf.signposter.endInterval("Finish", interval, "commit \(commit)") }
     }
 
     private func cancelPendingPresent() {
@@ -249,7 +280,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func startServicesIfNeeded() {
-        // A failed start leaves servicesStarted false so the permission poll tries again.
+        // A failed start leaves servicesStarted false so the watchdog tries again.
         guard !servicesStarted, hotkey?.start() == true else { return }
         servicesStarted = true
         // The tap is live now; onboarding or Sparkle went .regular only while it couldn't be, whatever window is still up.
@@ -257,10 +288,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         WindowStore.shared.refresh()
         MainActor.assumeIsolated { model?.startPrewarm() }
         focusTracker?.start()
-    }
-
-    @objc private func handleCheckForUpdates() {
-        updaterController.checkForUpdates(nil)
     }
 
     private func showOnboarding() {
@@ -274,17 +301,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 defer: false
             )
             win.title = "Switch"
+            Theme.style(win)
             win.contentViewController = host
             win.center()
             win.isReleasedWhenClosed = false
             win.delegate = self
             onboardingWindow = win
         }
-        // .regular (Dock, ⌘-Tab) only before the tap runs: an inactive .regular app's activate() is ignored, breaking switching.
-        if !servicesStarted { NSApp.setActivationPolicy(.regular) }
-        NSApp.activate(ignoringOtherApps: true)
+        comeForward()
         onboardingWindow?.makeKeyAndOrderFront(nil)
         onboardingWindow?.orderFrontRegardless()
+    }
+
+    /// An accessory app's windows are invisible to app switchers, so go .regular (Dock, ⌘-Tab), but only
+    /// before the tap runs: an inactive .regular app's activate() is ignored, breaking switching.
+    private func comeForward() {
+        if !servicesStarted { NSApp.setActivationPolicy(.regular) }
+        NSApp.activate(ignoringOtherApps: true)
     }
 }
 
@@ -298,11 +331,8 @@ extension AppDelegate: NSWindowDelegate {
 }
 
 extension AppDelegate: SPUStandardUserDriverDelegate {
-    // An accessory app's windows are invisible to app switchers; go regular while Sparkle's update UI is up,
-    // but only before the tap runs: an inactive .regular app's activate() is ignored, breaking switching.
     func standardUserDriverWillHandleShowingUpdate(_ handleShowingUpdate: Bool, forUpdate update: SUAppcastItem, state: SPUUserUpdateState) {
-        if !servicesStarted { NSApp.setActivationPolicy(.regular) }
-        NSApp.activate(ignoringOtherApps: true)
+        comeForward()
     }
 
     func standardUserDriverWillFinishUpdateSession() {

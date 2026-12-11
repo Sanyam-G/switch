@@ -13,33 +13,57 @@ func demoteIfNoWindows() {
     }
 }
 
-/// Settings window host. Close demotes in case Sparkle promoted to .regular.
+/// The Settings or About window, built on first show. Close demotes in case Sparkle promoted to .regular.
 @MainActor
-final class SettingsWindow {
-    static let shared = SettingsWindow()
+final class UtilityWindow: NSObject, NSWindowDelegate {
+    static let settings = UtilityWindow {
+        let host = NSHostingController(rootView: SettingsView())
+        host.sizingOptions = .minSize // resizable, SwiftUI only sets the floor (#209)
+        let win = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 500, height: 460),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        win.title = "Switch Settings"
+        Theme.style(win)
+        win.contentViewController = host
+        // After contentViewController, which can resize the window to the hosting view.
+        win.setContentSize(NSSize(width: 500, height: 460))
+        win.center()
+        win.setFrameAutosaveName("SwitchSettings")
+        return win
+    }
 
+    static let about = UtilityWindow {
+        let host = NSHostingController(rootView: AboutView())
+        let win = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 380, height: 360),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        win.title = "About Switch"
+        Theme.style(win)
+        win.contentMinSize = NSSize(width: 380, height: 360)
+        win.contentViewController = host
+        win.center()
+        return win
+    }
+
+    private let make: () -> NSWindow
     private var window: NSWindow?
 
-    private init() {}
+    private init(make: @escaping () -> NSWindow) {
+        self.make = make
+    }
 
     func show() {
         // Stays .accessory: an inactive .regular app's activate() calls are ignored, breaking switching.
         if window == nil {
-            let host = NSHostingController(rootView: SettingsView())
-            host.sizingOptions = .minSize // resizable, SwiftUI only sets the floor (#209)
-            let win = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 500, height: 460),
-                styleMask: [.titled, .closable, .resizable],
-                backing: .buffered,
-                defer: false
-            )
-            win.title = "Switch Settings"
-            win.contentViewController = host
-            win.setContentSize(NSSize(width: 500, height: 460))
-            win.center()
-            win.setFrameAutosaveName("SwitchSettings")
+            let win = make()
             win.isReleasedWhenClosed = false
-            win.delegate = SettingsWindowDelegate.shared
+            win.delegate = self
             window = win
         }
         NSApp.activate()
@@ -47,18 +71,16 @@ final class SettingsWindow {
         window?.orderFrontRegardless()
     }
 
-    func handleClose() {
-        window = nil
-        demoteIfNoWindows()
+    func windowWillClose(_ notification: Notification) {
+        // On the next turn, so the window isn't released inside its own close.
+        Task { @MainActor in
+            window = nil
+            demoteIfNoWindows()
+        }
     }
 }
 
-private final class SettingsWindowDelegate: NSObject, NSWindowDelegate {
-    static let shared = SettingsWindowDelegate()
-
-    func windowWillClose(_ notification: Notification) {
-        Task { @MainActor in
-            SettingsWindow.shared.handleClose()
-        }
-    }
+/// The name AppDelegate opens Settings by.
+enum SettingsWindow {
+    @MainActor static var shared: UtilityWindow { .settings }
 }

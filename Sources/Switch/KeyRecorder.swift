@@ -3,30 +3,31 @@ import Carbon.HIToolbox
 import SwiftUI
 
 struct KeyRecorderField: NSViewRepresentable {
-    let initialBinding: HotkeyBinding
+    let binding: HotkeyBinding?
     /// Returns false when the binding is rejected, so the field keeps showing the saved one (#192).
     let onCapture: (HotkeyBinding) -> Bool
+    /// Called when recording can't start, which happens while Accessibility is off.
+    var onUnavailable: () -> Void = {}
     var accent: Color
-    var placeholder: String
     var accessibilityName: String
 
     func makeNSView(context: Context) -> KeyRecorderNSView {
         let v = KeyRecorderNSView()
-        v.binding = initialBinding
+        v.binding = binding
         v.onCapture = onCapture
+        v.onUnavailable = onUnavailable
         v.accentNSColor = NSColor(accent)
-        v.placeholder = placeholder
         v.setAccessibilityLabel(accessibilityName)
         return v
     }
 
     func updateNSView(_ view: KeyRecorderNSView, context: Context) {
-        if view.binding != initialBinding {
-            view.binding = initialBinding
+        if view.binding != binding {
+            view.binding = binding
         }
         view.onCapture = onCapture
+        view.onUnavailable = onUnavailable
         view.accentNSColor = NSColor(accent)
-        view.placeholder = placeholder
     }
 }
 
@@ -37,15 +38,15 @@ extension Notification.Name {
 
 final class KeyRecorderNSView: NSView {
     var onCapture: ((HotkeyBinding) -> Bool)?
+    var onUnavailable: (() -> Void)?
     var accentNSColor: NSColor = .controlAccentColor { didSet { redraw() } }
-    var placeholder: String = "—" { didSet { redraw() } }
     private let label = NSTextField(labelWithString: "")
     private var eventTap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
     private var resignToken: NSObjectProtocol?
     private var recording = false { didSet { redraw() } }
 
-    var binding: HotkeyBinding = .defaultAllWindows {
+    var binding: HotkeyBinding? {
         didSet { redraw() }
     }
 
@@ -55,7 +56,7 @@ final class KeyRecorderNSView: NSView {
         layer?.cornerRadius = 6
         layer?.cornerCurve = .continuous
         layer?.borderWidth = 1
-        layer?.borderColor = NSColor.separatorColor.cgColor
+        layer?.borderColor = Theme.fieldStrokeNS.cgColor
 
         label.alignment = .center
         label.font = .monospacedSystemFont(ofSize: 12, weight: .medium)
@@ -72,6 +73,10 @@ final class KeyRecorderNSView: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     override var acceptsFirstResponder: Bool { true }
+
+    // Like a standard button: Tab reaches it only with Full Keyboard Access, so opening Settings
+    // doesn't put the focus ring on the first shortcut, where Return would start recording.
+    override var canBecomeKeyView: Bool { NSApp.isFullKeyboardAccessEnabled }
 
     override func mouseDown(with event: NSEvent) {
         if recording { stopRecording() } else { startRecording() }
@@ -108,7 +113,7 @@ final class KeyRecorderNSView: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if window == nil { stopRecording() }
+        if window == nil { stopRecording() } else { redraw() }
     }
 
     // Through stopRecording so Ended is posted; otherwise the hotkeys stay suspended.
@@ -126,7 +131,12 @@ final class KeyRecorderNSView: NSView {
                                           callback: { _, type, event, info in
             guard let info else { return Unmanaged.passUnretained(event) }
             return Unmanaged<KeyRecorderNSView>.fromOpaque(info).takeUnretainedValue().capture(type, event)
-        }, userInfo: info) else { recording = false; return }
+        }, userInfo: info) else {
+            recording = false
+            NSSound.beep()
+            onUnavailable?()
+            return
+        }
         let src = CFMachPortCreateRunLoopSource(nil, tap, 0)
         CFRunLoopAddSource(CFRunLoopGetCurrent(), src, .commonModes)
         CGEvent.tapEnable(tap: tap, enable: true)
@@ -179,22 +189,32 @@ final class KeyRecorderNSView: NSView {
         return nil
     }
 
+    // Layer colors are resolved when set, so a Theme unlike macOS's would keep the other mode's colors without this.
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        redraw()
+    }
+
     private func redraw() {
+        effectiveAppearance.performAsCurrentDrawingAppearance { self.applyColors() }
+    }
+
+    private func applyColors() {
         if recording {
             label.stringValue = "Press a key…"
-            label.textColor = .secondaryLabelColor
+            label.textColor = Theme.textSecondaryNS
             layer?.borderColor = accentNSColor.cgColor
             layer?.backgroundColor = accentNSColor.withAlphaComponent(0.10).cgColor
         } else {
-            if binding.keyCode == 0 && binding.modifiersRaw == 0 {
-                label.stringValue = placeholder
-                label.textColor = .tertiaryLabelColor
-            } else {
+            if let binding {
                 label.stringValue = binding.displayString
-                label.textColor = .labelColor
+                label.textColor = Theme.textNS
+            } else {
+                label.stringValue = "Not set"
+                label.textColor = Theme.textTertiaryNS
             }
-            layer?.borderColor = NSColor.separatorColor.cgColor
-            layer?.backgroundColor = NSColor.controlBackgroundColor.withAlphaComponent(0.6).cgColor
+            layer?.borderColor = Theme.fieldStrokeNS.cgColor
+            layer?.backgroundColor = Theme.fieldNS.cgColor
         }
     }
 }

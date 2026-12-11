@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 @MainActor
@@ -13,12 +14,15 @@ final class SwitchModel: ObservableObject {
     @Published var filterText: String = "" { didSet { refilter() } }
     /// `windows` narrowed and ranked by `filterText`. Stored: the view reads it several times per pass.
     private(set) var filteredWindows: [WindowInfo] = []
+    /// App names and titles romanized for the filter, so only the first keystroke pays for the transliteration.
+    /// Keyed by the raw string, so a changed title gets its own entry. Emptied when the picker closes.
+    private var normCache: [String: String] = [:]
     @Published var panelSize = CGSize(width: 880, height: 560)
     /// Effective sticky for this invocation: global pref or a dedicated sticky binding (#131).
     @Published var stickySession = false
     private var currentSpaceOnly = false
-    /// Picker display in CGWindow coordinates, captured at arm. Nil when the display filter is off.
-    private var armDisplayFrame: CGRect?
+    /// Picker display captured at arm, in CGWindow coordinates. Nil when the display filter is off.
+    private var armDisplay: (id: NSNumber?, frame: CGRect)?
     private var armFrontWindowID: CGWindowID?
     private var armReverse = false
     /// Each listed window's position in the snapshot's z-order, for ranking unstamped windows by recency.
@@ -37,32 +41,69 @@ final class SwitchModel: ObservableObject {
     private var armSelfHadKeyWindow = false
     private var quitPIDs: Set<pid_t> = []
     private var thumbnailTask: Task<Void, Never>?
+    /// The refresh timer's round in flight. A tick skips while one runs; cancel() stops it.
+    private var refreshTask: Task<Void, Never>?
+    private var refreshRound = 0
     var pointerWindowID: CGWindowID?
+    /// The picker's own minimize and zoom buttons change a window with no sweep to say so. The outline listens (#87).
+    let pickerResizedWindow = PassthroughSubject<(id: CGWindowID, minimized: Bool), Never>()
+    /// Uptime at the last arm, for the perf log's first list and first thumbnail lines.
+    private var armStartedAt: UInt64 = 0
+    private var firstListLogged = true
+    private var firstThumbnailLogged = true
+    #if DEBUG
+    private var changeCounter: AnyCancellable?
+    #endif
 
     #if DEBUG
     init() {
         for (q, t) in [("memo", "メモ"), ("weixin", "微信"), ("cafe", "Café"), ("sa", "Safari")] {
-            assert(Self.fuzzyScore(pattern: Self.norm(q), target: Self.norm(t)) != nil, "\(q) should match \(t)")
+            assert(WindowFilter.fuzzyScore(pattern: WindowFilter.norm(q), target: WindowFilter.norm(t)) != nil, "\(q) should match \(t)")
         }
+        // Window 1-4 over window 5, two full rows, one row.
+        for (from, count, to) in [(0, 5, 4), (1, 5, 4), (3, 5, 4), (4, 5, 4), (3, 8, 7), (5, 8, 5), (1, 4, 1), (0, 1, 0)] {
+            assert(Self.gridDown(from: from, cols: 4, count: count) == to, "Down from \(from) of \(count) should be \(to)")
+        }
+        // Primary, a display to its right, one below.
+        let frames = [CGRect(x: 0, y: 0, width: 100, height: 100), CGRect(x: 100, y: 20, width: 80, height: 80),
+                      CGRect(x: 0, y: -60, width: 100, height: 60)]
+        for (rect, screen) in [(CGRect(x: 10, y: 10, width: 50, height: 50), 0), (CGRect(x: 80, y: 10, width: 60, height: 30), 1),
+                               (CGRect(x: 100, y: 0, width: 80, height: 80), 1), (CGRect(x: 10, y: 90, width: 50, height: 50), 2)] {
+            assert(SwitcherWindow.mostOverlap(cgRect: rect, frames: frames) == screen, "\(rect) should be on screen \(screen)")
+        }
+        assert(SwitcherWindow.mostOverlap(cgRect: CGRect(x: 900, y: 900, width: 5, height: 5), frames: frames) == nil)
+        // One event per change, so a trace counts the view passes between arm and first frame.
+        changeCounter = objectWillChange.sink { _ in Perf.event("Model change") }
     }
     #endif
 
-    private func refilter() {
-        let q = Self.norm(filterText)
-        guard !q.isEmpty else { filteredWindows = windows; return }
-        let scored: [(WindowInfo, Bool, Int)] = windows.compactMap { w in
-            if let a = Self.fuzzyScore(pattern: q, target: Self.norm(w.appName)) { return (w, true, a) }
-            return Self.fuzzyScore(pattern: q, target: Self.norm(w.title)).map { (w, false, $0) }
-        }
-        // App-name matches before title-only ones, each by its own score; titles change, app names are muscle memory (#205).
-        filteredWindows = scored.sorted { $0.1 != $1.1 ? $0.1 : $0.2 > $1.2 }.map { $0.0 }
+    private func logFirstList(cached: Bool) {
+        guard !firstListLogged else { return }
+        firstListLogged = true
+        Perf.log.info("first list \(Perf.ms(since: self.armStartedAt), privacy: .public) ms after arm, \(self.windows.count, privacy: .public) windows, cached \(cached, privacy: .public)")
     }
 
-    /// The filter arrives as layout characters, so no IME composes it (#89). Romanize both sides instead:
-    /// "memo" finds メモ, "weixin" finds 微信, "cafe" finds Café. Kanji romanize with Mandarin readings.
-    private static func norm(_ s: String) -> String {
-        (s.applyingTransform(.toLatin, reverse: false) ?? s)
-            .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+    private func logFirstThumbnail() {
+        guard !firstThumbnailLogged else { return }
+        firstThumbnailLogged = true
+        let ms = Perf.ms(since: armStartedAt)
+        Perf.log.info("first thumbnail \(ms, privacy: .public) ms after arm")
+        if Perf.on { Perf.signposter.emitEvent("First thumbnail", "\(ms) ms after arm") }
+    }
+
+    private func refilter() {
+        let interval = Perf.begin("Refilter")
+        defer {
+            if let interval {
+                Perf.signposter.endInterval("Refilter", interval, "\(self.windows.count) windows, filter \(self.filterText.count) characters, \(self.filteredWindows.count) shown")
+            }
+        }
+        filteredWindows = WindowFilter.ranked(windows, by: filterText) { s in
+            if let hit = normCache[s] { return hit }
+            let n = WindowFilter.norm(s)
+            normCache[s] = n
+            return n
+        }
     }
 
     /// Shared with the panel sizer so it reserves the header only when the view draws one.
@@ -82,38 +123,24 @@ final class SwitchModel: ObservableObject {
                              userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
     }
 
-    private var selectedWindow: WindowInfo? {
+    var selectedWindow: WindowInfo? {
         let list = filteredWindows
         return list.indices.contains(selected) ? list[selected] : nil
     }
 
-    private static func fuzzyScore(pattern: String, target: String) -> Int? {
-        let pat = Array(pattern)
-        let tgt = Array(target)
-        var score = 0
-        var patIdx = 0
-        var lastMatch = -1
-        for (i, c) in tgt.enumerated() {
-            guard patIdx < pat.count else { break }
-            if c == pat[patIdx] {
-                score += 1
-                if lastMatch == i - 1 { score += 5 }
-                if i == 0 || !tgt[i - 1].isLetter { score += 3 }
-                lastMatch = i
-                patIdx += 1
-            }
-        }
-        return patIdx == pat.count ? score : nil
-    }
-
     func arm(_ style: HotkeyManager.ArmStyle) {
+        let interval = Perf.begin("Arm")
+        armStartedAt = Perf.now()
+        firstListLogged = false
+        firstThumbnailLogged = false
         armGeneration &+= 1
         let gen = armGeneration
+        WindowFocuser.cancelLanding()
         self.mode = style.mode
         stickySession = style.sticky
         currentSpaceOnly = style.currentSpaceOnly
-        armDisplayFrame = (style.currentDisplayOnly || SwitchPreferences.shared.currentDisplayOnly)
-            ? SwitcherWindow.pickerScreen().map(Self.cgFrame) : nil
+        armDisplay = (style.currentDisplayOnly || SwitchPreferences.shared.currentDisplayOnly)
+            ? SwitcherWindow.pickerScreen().map(Self.captured) : nil
         armReverse = style.reverse
         quitPIDs.removeAll()
         filterText = ""
@@ -124,14 +151,20 @@ final class SwitchModel: ObservableObject {
         armSelfHadKeyWindow = NSApp.keyWindow != nil
         if let snap = WindowStore.shared.current {
             apply(snapshot: snap, initial: true)
+            logFirstList(cached: true)
         } else {
             windows = []
             selected = 0
         }
+        if let interval { Perf.signposter.endInterval("Arm", interval, "\(self.windows.count) windows") }
         visible = true
         WindowStore.shared.refresh { [weak self] snap in
             guard let self, self.armGeneration == gen, self.visible else { return }
             self.apply(snapshot: snap, initial: self.windows.isEmpty)
+            if Perf.on {
+                Perf.signposter.emitEvent("Fresh list", "\(Perf.ms(since: self.armStartedAt)) ms after arm, \(self.windows.count) windows")
+            }
+            self.logFirstList(cached: false)
         }
         startRefreshTimer()
         guard SwitchPreferences.shared.showDockBadges else { dockBadges = [:]; return }
@@ -145,6 +178,7 @@ final class SwitchModel: ObservableObject {
     }
 
     private func apply(snapshot: WindowStore.Snapshot, initial: Bool) {
+        let interval = Perf.begin("Apply")
         let previousSelectedID = initial ? nil : selectedWindow?.id
         zOrder = Dictionary(snapshot.windows.allWindows.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
 
@@ -202,6 +236,10 @@ final class SwitchModel: ObservableObject {
 
         thumbnailTask?.cancel()
         let thumbTargets = final.filter { !$0.isWindowless }
+        // Kept from the last open, so the first frame can already have them.
+        if SwitchPreferences.shared.showThumbnails, thumbTargets.contains(where: { thumbnails[$0.id] != nil }) {
+            logFirstThumbnail()
+        }
         let gen = armGeneration
         // No purge here: a current-app or Spaces list would drop every other window's thumbnail; prewarm purges.
         thumbnailTask = Task {
@@ -209,6 +247,7 @@ final class SwitchModel: ObservableObject {
             guard !initial, armGeneration == gen, visible else { return }
             await fetchThumbnails(for: thumbTargets, force: true, batch: true)
         }
+        if let interval { Perf.signposter.endInterval("Apply", interval, "\(final.count) windows, initial \(initial), changed \(changed)") }
     }
 
     // FocusTracker keeps WindowMRU current across all focus events (Switch-driven
@@ -243,7 +282,7 @@ final class SwitchModel: ObservableObject {
         if !SwitchPreferences.shared.showCrossSpace || currentSpaceOnly {
             cross = cross.filter { !$0.isCrossSpace }
         }
-        if let display = armDisplayFrame {
+        if let display = armDisplay?.frame {
             drop { !$0.bounds.intersects(display) }
         }
         let activeFront = WindowMRU.mostRecent(in: active) ?? active.first
@@ -286,6 +325,7 @@ final class SwitchModel: ObservableObject {
             let ownBundle = Bundle.main.bundleIdentifier
             let blacklist = SwitchPreferences.shared.blacklist
             let included = SwitchPreferences.shared.includedAppNames
+            let hideFinder = SwitchPreferences.shared.hideWindowlessFinder
             let extras = NSWorkspace.shared.runningApplications
                 .filter {
                     // Included names admit menu-bar apps, never faceless agents (.prohibited).
@@ -295,6 +335,7 @@ final class SwitchModel: ObservableObject {
                         && $0.bundleIdentifier.map(switchableBundles.contains) != true
                         && $0.bundleIdentifier != ownBundle
                         && $0.bundleIdentifier.map(blacklist.contains) != true
+                        && !(hideFinder && $0.bundleIdentifier == "com.apple.finder")
                 }
                 .sorted { ($0.localizedName ?? "") < ($1.localizedName ?? "") }
                 .map { app in
@@ -320,14 +361,48 @@ final class SwitchModel: ObservableObject {
     func closeSelected() { selectedWindow.map(close) }
 
     // Only this window, never a sibling. If no AX element resolves (cross-Space
-    // Chromium, a windowless row), do nothing and keep the row.
+    // Chromium, a windowless row), beep and keep the row.
     func close(_ target: WindowInfo) {
-        guard mode != .spaces, AXHelpers.press(kAXCloseButtonAttribute, of: target) else { return }
-        removeFromPicker { $0.id == target.id }
+        guard mode != .spaces else { return }
+        guard AXHelpers.press(kAXCloseButtonAttribute, of: target) else { NSSound.beep(); return }
+        removeClosed(target)
     }
 
     func closeWindow(withWindowID id: CGWindowID) {
         windows.first { $0.id == id }.map(close)
+    }
+
+    /// Takes the tile out now and puts it back if the window is still listed a moment later:
+    /// closing a document with unsaved changes opens a sheet and the window stays.
+    private func removeClosed(_ target: WindowInfo) {
+        guard let index = windows.firstIndex(where: { $0.id == target.id }) else { return }
+        let wasSelected = selectedWindow?.id == target.id
+        let thumbnail = thumbnails[target.id]
+        let gen = armGeneration
+        removeFromPicker { $0.id == target.id }
+        let selectedAfterClose = selectedWindow?.id
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+            // The refresh's completion sees a sweep that started after this request.
+            WindowStore.shared.refresh { snap in
+                guard let self, self.visible, self.armGeneration == gen, !self.quitPIDs.contains(target.pid) else { return }
+                let listed = Set(snap.windows.allWindows.map(\.id))
+                guard listed.contains(target.id) else {
+                    // Gone. The arm's sweep, started before the close, can have listed the tile again: take it back out.
+                    guard self.windows.contains(where: { $0.id == target.id }) else { return }
+                    let keepID = self.selectedWindow?.id
+                    self.removeFromPicker { $0.id == target.id }
+                    if self.visible, let keepID, let i = self.filteredWindows.firstIndex(where: { $0.id == keepID }) { self.selected = i }
+                    return
+                }
+                let restored = self.windows.restoring(target, at: index, live: listed)
+                guard restored.count != self.windows.count else { return }
+                // Back on the tile only if the selection hasn't moved since the close.
+                let keep = wasSelected && self.selectedWindow?.id == selectedAfterClose ? target.id : self.selectedWindow?.id
+                if let thumbnail, self.thumbnails[target.id] == nil { self.thumbnails[target.id] = thumbnail }
+                self.windows = restored
+                if let keep, let i = self.filteredWindows.firstIndex(where: { $0.id == keep }) { self.selected = i }
+            }
+        }
     }
 
     private func removeFromPicker(_ shouldRemove: (WindowInfo) -> Bool) {
@@ -352,16 +427,55 @@ final class SwitchModel: ObservableObject {
         refreshTimer?.invalidate()
         refreshTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
             Task { @MainActor in
-                guard let self else { return }
+                guard let self, self.refreshTask == nil else { return }
                 guard SwitchPreferences.shared.showThumbnails else { return }
-                let ws = self.windows.filter { !$0.isWindowless }
+                // Minimized windows and hidden apps can't repaint; they keep the thumbnail the open fetched.
+                let ws = self.windows.filter { !$0.isWindowless && !$0.isMinimized && !$0.isHidden }
                 guard !ws.isEmpty, self.visible else { return }
-                await self.fetchThumbnails(for: ws, force: self.mode != .spaces, batch: true)
+                self.refreshRound &+= 1
+                let round = self.refreshRound
+                self.refreshTask = Task {
+                    let interval = Perf.begin("Refresh round")
+                    await self.fetchThumbnails(for: ws, force: self.mode != .spaces, batch: true)
+                    if let interval {
+                        Perf.signposter.endInterval("Refresh round", interval, "\(ws.count) windows, cancelled \(Task.isCancelled)")
+                    }
+                    // A round cancelled by a close can finish after the next open has started its own.
+                    if self.refreshRound == round { self.refreshTask = nil }
+                }
             }
         }
     }
 
+    private var thumbSizeSink: AnyCancellable?
+    private var thumbBox: CGSize = .zero
+    private var thumbBoxVersion = 0
+
+    /// Thumbnails are captured at the largest size the current layout draws on the sharpest display.
+    private func updateThumbnailSize() {
+        let backingScale = NSScreen.screens.map(\.backingScaleFactor).max() ?? 2
+        let points = SwitcherWindow.largestThumbnailBox()
+        let box = CGSize(width: (points.width * backingScale).rounded(.up), height: (points.height * backingScale).rounded(.up))
+        guard box != thumbBox else { return }
+        thumbBox = box
+        thumbBoxVersion += 1
+        let version = thumbBoxVersion
+        Task {
+            guard await WindowSnapshotter.shared.setThumbBox(box, version: version) else { return }
+            // Bigger than what's held: recapture rather than draw the old images upscaled.
+            guard visible else { thumbnails = [:]; return }
+            await fetchThumbnails(for: windows.filter { !$0.isWindowless }, force: false, batch: true)
+        }
+    }
+
     func startPrewarm() {
+        updateThumbnailSize()
+        if thumbSizeSink == nil {
+            thumbSizeSink = SwitchPreferences.shared.objectWillChange.map { _ in }
+                .merge(with: NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification).map { _ in })
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] in self?.updateThumbnailSize() }
+        }
         prewarmTimer?.invalidate()
         prewarmTimer = Timer.scheduledTimer(withTimeInterval: 3.0, repeats: true) { [weak self] _ in
             Task { @MainActor in
@@ -372,14 +486,35 @@ final class SwitchModel: ObservableObject {
         }
     }
 
+    private var eventRefreshPending = false
+
+    /// After a window or Space event, so the next arm's first list is current instead of up to 3s old.
+    /// The first event of a burst schedules one sweep, which lets a Space transition settle; later ones join it.
+    /// WindowStore never runs two sweeps at once. While the picker is open its own refresh covers this.
+    func refreshSoon() {
+        guard !visible, !eventRefreshPending else { return }
+        eventRefreshPending = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+            guard let self else { return }
+            self.eventRefreshPending = false
+            if !self.visible { WindowStore.shared.refresh() }
+        }
+    }
+
     private func prewarmCache() {
         let started = Date()
-        WindowStore.shared.refresh { snap in
+        WindowStore.shared.refresh { [weak self] snap in
             let ws = snap.windows.allWindows
             let liveIDs = Set(ws.map { $0.id })
-            // By the live CG list, not the snapshot: a window one sweep skips keeps its MRU place.
+            // thumbnails outlives the picker (the snapshotter holds the same images); closed windows leave both.
+            if let self, !self.visible, self.thumbnails.keys.contains(where: { !liveIDs.contains($0) }) {
+                self.thumbnails = self.thumbnails.filter { liveIDs.contains($0.key) }
+            }
+            // By the sweep's whole CG list, not its listed windows: a window one sweep skips keeps its MRU place.
+            let live = snap.windows.liveIDs
             Task.detached(priority: .utility) {
-                WindowMRU.purge(keeping: AXWindowCache.purgeDead(), since: started)
+                AXWindowCache.purge(keeping: live)
+                WindowMRU.purge(keeping: live, since: started)
             }
             guard SwitchPreferences.shared.showThumbnails else { return }
             Task {
@@ -439,8 +574,15 @@ final class SwitchModel: ObservableObject {
         case .right: selected = (selected + 1) % n
         // A list wraps; a grid stays in the column and stops at the edge, like Finder's icon view.
         case .up:    if cols == 1 { selected = (selected - 1 + n) % n } else if selected >= cols { selected -= cols }
-        case .down:  if cols == 1 { selected = (selected + 1) % n } else if selected + cols < n { selected += cols }
+        case .down:  selected = cols == 1 ? (selected + 1) % n : Self.gridDown(from: selected, cols: cols, count: n)
+        case .first: selected = 0
+        case .last:  selected = n - 1
         }
+    }
+
+    /// Down from a column the shorter last row doesn't reach lands on its last window (#213).
+    nonisolated static func gridDown(from i: Int, cols: Int, count n: Int) -> Int {
+        i / cols < (n - 1) / cols ? min(i + cols, n - 1) : i
     }
 
     func pickIndex(_ index: Int) {
@@ -454,13 +596,15 @@ final class SwitchModel: ObservableObject {
         selected = index
     }
 
-    func closeSelectedApp() {
-        if let target = selectedWindow { quit(target) }
-    }
+    func quitSelected() { selectedWindow.map(quit) }
 
     func quit(_ target: WindowInfo) {
         guard mode != .spaces else { return }
-        AppCloser.close(target)
+        let app = NSRunningApplication(processIdentifier: target.pid)
+        // A Steam row quits Steam, not the helper that owns its windows (#206).
+        let host = app?.bundleIdentifier == target.bundleID ? nil
+            : target.bundleID.flatMap { NSRunningApplication.runningApplications(withBundleIdentifier: $0).first }
+        (host ?? app)?.terminate()
         quitPIDs.insert(target.pid)
         removeFromPicker { $0.pid == target.pid }
     }
@@ -501,13 +645,13 @@ final class SwitchModel: ObservableObject {
         return target.flatMap { t in list.firstIndex { $0.id == t.id } }
     }
 
-    // listable: a layer-0 window the enumerator would list once it sweeps (100×80 if titled, else 400×300).
+    // listable: a layer-0 window the enumerator would list once it sweeps.
     private static func cgInfo(of id: CGWindowID) -> (pid: pid_t, listable: Bool)? {
         guard let d = (CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [[String: Any]])?.first,
               let pid = d[kCGWindowOwnerPID as String] as? pid_t else { return nil }
         let bounds = (d[kCGWindowBounds as String] as? NSDictionary).flatMap { CGRect(dictionaryRepresentation: $0) } ?? .zero
-        let min: CGSize = (d[kCGWindowName as String] as? String ?? "").isEmpty ? CGSize(width: 400, height: 300) : CGSize(width: 100, height: 80)
-        return (pid, d[kCGWindowLayer as String] as? Int == 0 && bounds.width >= min.width && bounds.height >= min.height)
+        let titled = !(d[kCGWindowName as String] as? String ?? "").isEmpty
+        return (pid, d[kCGWindowLayer as String] as? Int == 0 && WindowEnumerator.meetsListSize(bounds.size, titled: titled))
     }
 
     // kCGWindowBounds has its origin at the top-left of the primary display; NSScreen at the bottom-left.
@@ -517,6 +661,19 @@ final class SwitchModel: ObservableObject {
         return CGRect(x: f.minX, y: primaryMaxY - f.maxY, width: f.width, height: f.height)
     }
 
+    private static func captured(_ screen: NSScreen) -> (id: NSNumber?, frame: CGRect) { (screen.displayID, cgFrame(screen)) }
+
+    /// The display the list is limited to. Unplugged since arm, the panel and the next refresh move to a fresh pick together.
+    func panelScreen() -> NSScreen? {
+        guard let armed = armDisplay else { return SwitcherWindow.pickerScreen() }
+        let screen = NSScreen.screens.first { $0.displayID == armed.id } ?? SwitcherWindow.pickerScreen()
+        armDisplay = screen.map(Self.captured)
+        return screen
+    }
+
+    /// For the close line in the log.
+    var msSinceArm: Int { Perf.ms(since: armStartedAt) }
+
     func commit(stickyQuickTap: Bool = false) {
         let list = filteredWindows
         // Sticky preselects the current window, so a quick tap flips to the previous one instead (#96).
@@ -525,12 +682,16 @@ final class SwitchModel: ObservableObject {
             selected = previous
         }
         if list.indices.contains(selected) {
+            // A game holding the display would keep the target underneath it (#216).
+            DisplayHolder.hideFrontmost(before: list[selected]) { panelScreen()?.displayID?.uint32Value }
             WindowFocuser.focus(list[selected], bringHere: mode != .spaces)
             // Warm the cache once the Space transition settles so an immediate
             // re-invoke doesn't arm from a pre-switch snapshot (3s prewarm gap).
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
                 WindowStore.shared.refresh()
             }
+        } else {
+            WindowFocuser.log.notice("commit with nothing selected, \(list.count) windows listed")
         }
         cancel()
     }
@@ -538,12 +699,14 @@ final class SwitchModel: ObservableObject {
     func cancel() {
         visible = false
         windows = []
-        thumbnails = [:]
         filterText = ""
+        normCache = [:]
         refreshTimer?.invalidate()
         refreshTimer = nil
         thumbnailTask?.cancel()
         thumbnailTask = nil
+        refreshTask?.cancel()
+        refreshTask = nil
     }
 
     private func fetchThumbnails(for windows: [WindowInfo], force: Bool, batch: Bool = false) async {
@@ -555,7 +718,10 @@ final class SwitchModel: ObservableObject {
         await withTaskGroup(of: (CGWindowID, NSImage?).self) { group in
             for w in windows {
                 group.addTask {
+                    // Includes the wait for the snapshotter actor, which "Snapshot" leaves out.
+                    let interval = Perf.begin("Thumbnail")
                     let img = await WindowSnapshotter.shared.snapshot(for: w.id, force: force)
+                    Perf.end("Thumbnail", interval)
                     return (w.id, img)
                 }
             }
@@ -563,12 +729,20 @@ final class SwitchModel: ObservableObject {
                 guard !Task.isCancelled else { return }
                 if let img {
                     if batch { collected[id] = img }
-                    else if visible, thumbnails[id] !== img { thumbnails[id] = img }
+                    else if visible, thumbnails[id] !== img {
+                        thumbnails[id] = img
+                        logFirstThumbnail()
+                    }
                 }
             }
         }
         if batch, !collected.isEmpty, visible, !Task.isCancelled {
             thumbnails.merge(collected) { _, new in new }
+            logFirstThumbnail()
         }
     }
+}
+
+private extension NSScreen {
+    var displayID: NSNumber? { deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber }
 }

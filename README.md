@@ -50,7 +50,8 @@ Prices from each app's site in November 2026. AltTab has many more settings, so 
 - ⌘-Tab cycles all windows, ⇧ goes backward
 - ⌥-` cycles the windows of the current app
 - Type to filter by app name or window title
-- 1-9 (or numpad) picks a tile
+- 1-9 (or numpad) picks a tile, ⌘1-9 selects it without switching
+- Middle-click a window to close it
 - Optional Vim-style H J K L navigation, or home row keys A S D F G J K L ; to pick (either one turns off type to filter)
 - ⇧⌘W closes the selected window, ⇧⌘Q quits its app, ⇧⌘H hides it (plain ⌘W / ⌘Q / ⌘H in sticky mode or with type to filter off; ⌘H stays ⇧⌘H with Vim navigation)
 - ↵ commits, Esc cancels, ⌘, opens Settings
@@ -73,9 +74,17 @@ Settings → Picker → Excluded apps. Hide windows from specific apps. Excluded
 
 Menu bar apps are left out. Settings → Picker → Always include apps lists their windows anyway, matched by part of the app name.
 
+## Apps with no windows
+
+Settings → Picker → Windows → Include apps with no windows lists running Dock apps that have no open window, so you can switch to one or quit it with ⇧⌘Q. Leave out Finder with no windows keeps Finder off the list until it has a window.
+
+## Displays
+
+Settings → Picker → Displays → Show picker on. Mouse opens the picker on the screen under the cursor, Active on the screen with the frontmost app's window, and Primary on your main display. Only windows on the picker's display lists just that screen's windows, and Move the cursor to the window jumps the pointer when you pick a window on another display.
+
 ## Sticky mode
 
-Settings → Picker → Sticky picker. Release ⌘ to keep the picker open. ↵ to switch, Esc to cancel. Settings → General → Hotkeys → Sticky toggle binds a separate hotkey that flips sticky on or off at runtime. Settings → General → Hotkeys → Sticky picker binds hotkeys that always open it sticky.
+Settings → Picker → Sticky picker. Release ⌘ to keep the picker open. ↵ to switch, Esc to cancel. Settings → General → Hotkeys → Toggle sticky binds a separate hotkey that flips sticky on or off at runtime. Settings → General → Hotkeys → Open sticky binds hotkeys that always open it sticky.
 
 ## Click only
 
@@ -91,7 +100,7 @@ Accessibility, to catch ⌘-Tab and focus windows. Screen Recording, only for th
 
 ## Updates
 
-Built-in. Daily background check, which you can turn off in Settings → General → Updates. Settings → About → Check for Updates for manual. EdDSA-signed appcast via Sparkle.
+Built-in. Daily background check, which you can turn off in Settings → General → Updates. Settings → About → Check for updates, or the same item in the menu bar, for manual. EdDSA-signed appcast via Sparkle.
 
 ## Uninstall
 
@@ -99,7 +108,11 @@ Built-in. Daily background check, which you can turn off in Settings → General
 brew uninstall --cask Sanyam-G/switch/switch
 ```
 
-Or quit Switch and drag `Switch.app` from `/Applications` to the Trash.
+Add `--zap` to also remove Switch's settings. Or quit Switch and drag `Switch.app` from `/Applications` to the Trash, then remove it from System Settings → Privacy & Security → Accessibility and Screen Recording.
+
+## Reporting a bug
+
+Click Copy diagnostics in the menu bar menu or in Settings → About, then paste it into the issue. Do it before you quit or restart Switch: the log lines start when Switch launched. It copies Switch's version, your macOS version, whether Accessibility and Screen Recording are granted, the state of Switch's keyboard hook, how many displays and Spaces you have, and Switch's recent log lines. It never includes window titles or what you typed, and nothing leaves your Mac until you paste it. On a version without the button, give the version from About and your macOS version.
 
 ## Roadmap
 
