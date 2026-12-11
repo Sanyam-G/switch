@@ -74,6 +74,10 @@ final class KeyRecorderNSView: NSView {
 
     override var acceptsFirstResponder: Bool { true }
 
+    // Like a standard button: Tab reaches it only with Full Keyboard Access, so opening Settings
+    // doesn't put the focus ring on the first shortcut, where Return would start recording.
+    override var canBecomeKeyView: Bool { NSApp.isFullKeyboardAccessEnabled }
+
     override func mouseDown(with event: NSEvent) {
         if recording { stopRecording() } else { startRecording() }
     }
@@ -109,7 +113,7 @@ final class KeyRecorderNSView: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if window == nil { stopRecording() }
+        if window == nil { stopRecording() } else { redraw() }
     }
 
     // Through stopRecording so Ended is posted; otherwise the hotkeys stay suspended.
@@ -185,7 +189,17 @@ final class KeyRecorderNSView: NSView {
         return nil
     }
 
+    // Layer colors are resolved when set, so a Theme unlike macOS's would keep the other mode's colors without this.
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        redraw()
+    }
+
     private func redraw() {
+        effectiveAppearance.performAsCurrentDrawingAppearance { self.applyColors() }
+    }
+
+    private func applyColors() {
         if recording {
             label.stringValue = "Press a key…"
             label.textColor = .secondaryLabelColor
