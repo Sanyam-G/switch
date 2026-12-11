@@ -63,6 +63,10 @@ final class HotkeyManager {
     private var armGen = 0
     private var shownArmGen = 0
     private var keysWhileArmed = 0
+    /// The keyboard's own state didn't show the modifier when the arm began: another app posted the key
+    /// (remote control, keyboard sharing) or rewrote its flags (a modifier remapper's tap). checkArm doesn't
+    /// go by that state for such an arm.
+    private var armedUntracked = false
     private var advanced = false
     private var lastShift = false
     /// Shift's press stepped back and nothing else followed yet, so a key now makes it a chord to undo (#199).
@@ -86,6 +90,13 @@ final class HotkeyManager {
     private var healthTimer: Timer?
     private var tapPingPending = false
     private var tapMissingChecks = 0
+    private var tapCounts = ArmCheck.TapCounts()
+    private var sessionActive = true
+    /// Main thread. Reset for each arm, so one arm's readings never count toward the next.
+    private var tickCounts = ArmCheck.TickCounts()
+    private var tickArmGen = 0
+    /// When the tap last pinged main while armed, nil once main answers. ProcessInfo.systemUptime.
+    private var mainPingAt: TimeInterval?
 
     private static let kcEscape = CGKeyCode(kVK_Escape)
     private static let kcReturn = CGKeyCode(kVK_Return)
@@ -156,19 +167,51 @@ final class HotkeyManager {
     // ponytail: leaks the stuck thread instead of killing it; Foundation has no safe way to kill one.
     private func restartTapThread() {
         stateLock.lock()
-        let oldTap = tap
-        tap = nil
-        source = nil
         tapRunLoop = nil
         tapPingPending = false
         stateLock.unlock()
-        if let oldTap { killTap(oldTap) }
+        dropTap()
         Self.log.error("event tap thread stopped responding, restarting it")
         // The old thread may still hold a press the new tap never saw released.
         clearArmed()
         onCancel?()
         tapThread = nil
         startTapThread()
+    }
+
+    /// Main thread. Invalidating the port also removes its source from the tap thread's run loop.
+    private func dropTap() {
+        stateLock.lock()
+        let oldTap = tap
+        tap = nil
+        source = nil
+        stateLock.unlock()
+        if let oldTap { killTap(oldTap) }
+    }
+
+    /// Main thread, every second. ArmCheck.syncTap decides; this carries it out.
+    func syncTap(trusted: Bool) {
+        let (step, back) = ArmCheck.syncTap(&tapCounts, sessionActive: sessionActive, trusted: trusted, tapLive: tapIsLive)
+        if back { Self.log.notice("Accessibility is back") }
+        switch step {
+        case .none:
+            break
+        case .reinstall:
+            reload()
+        case .drop(let first):
+            if first { Self.log.error("Accessibility is off, removing the event tap") }
+            dropTap()
+            // Every time: an arm the tap queued before it went can still open a picker no key could close.
+            clearArmed()
+            onCancel?()
+        }
+    }
+
+    /// Main thread.
+    func setSessionActive(_ active: Bool) {
+        sessionActive = active
+        tapCounts = ArmCheck.TapCounts()
+        if active { reinstallIfNeeded() }
     }
 
     /// Main thread, every second. A reload leaves no tap for a moment, so only three checks in a row count.
@@ -204,6 +247,12 @@ final class HotkeyManager {
         for name in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification] {
             NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 self?.reinstallIfNeeded()
+            }
+        }
+        for (name, active) in [(NSWorkspace.sessionDidResignActiveNotification, false),
+                               (NSWorkspace.sessionDidBecomeActiveNotification, true)] {
+            NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                self?.setSessionActive(active)
             }
         }
     }
@@ -255,6 +304,14 @@ final class HotkeyManager {
         return apps.contains(bid)
     }
 
+    /// The key and modifiers of any hotkey the tap acts on before the armed keys: arm slots, ⌘` and the sticky toggle.
+    private func isTrigger(keyCode kc: CGKeyCode, flags: CGEventFlags) -> Bool {
+        if kc == Self.kcBacktick && flags.contains(.maskCommand) { return true }
+        let config = HotkeyConfig.shared
+        if config[.stickyToggle]?.matchesTrigger(keyCode: kc, flags: flags) == true { return true }
+        return Self.armSlots.contains { config[$0.slot]?.matchesTrigger(keyCode: kc, flags: flags) == true }
+    }
+
     /// Defense in depth: even with timeout + wake handlers, occasionally a tap
     /// ends up disabled (TCC blip, run-loop weirdness). Cheap to check.
     private func startHealthCheck() {
@@ -283,15 +340,21 @@ final class HotkeyManager {
         reinstallIfNeeded()
     }
 
-    private func reinstallIfNeeded() {
+    private var tapIsLive: Bool {
         stateLock.lock()
         let tap = self.tap
         stateLock.unlock()
-        if let tap, CGEvent.tapIsEnabled(tap: tap) { return }
-        reload()
+        return tap.map { CGEvent.tapIsEnabled(tap: $0) } ?? false
+    }
+
+    /// Does nothing in a background user session; setSessionActive reinstalls on the way back.
+    private func reinstallIfNeeded() {
+        if sessionActive && !tapIsLive { reload() }
     }
 
     private func installTap() {
+        // A reload can land after Accessibility was turned off. No tap means keys pass through.
+        guard AXIsProcessTrusted() else { return }
         let mask = (1 << CGEventType.keyDown.rawValue) | (1 << CGEventType.flagsChanged.rawValue)
         let info = Unmanaged.passUnretained(self).toOpaque()
         let cb: CGEventTapCallBack = { _, type, event, userInfo in
@@ -359,24 +422,58 @@ final class HotkeyManager {
             shiftTapPending = false
             shiftGen &+= 1
             let activeBinding = armedBinding, sticky = armedSticky
+            let now = ProcessInfo.processInfo.systemUptime
+            let pingAge = mainPingAt.map { now - $0 }
+            let ping = activeBinding != nil && mainPingAt == nil
+            if ping { mainPingAt = now }
             stateLock.unlock()
+            if ping {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.stateLock.lock()
+                    self.mainPingAt = nil
+                    self.stateLock.unlock()
+                }
+            }
             if undoShiftStep {
                 onMain { $0.onShiftStep?(true) }
             }
+            let trigger = activeBinding != nil && isTrigger(keyCode: kc, flags: flags)
+
+            // Ahead of everything else while armed: if main is stuck, nothing on main can end this arm,
+            // so a key that isn't the hotkey ends it here and goes to the app. Main cancels when it's back.
+            if activeBinding != nil, kc != Self.kcEscape, kc != Self.kcReturn, kc != Self.kcKeypadEnter,
+               ArmCheck.mainStalled(pingAge: pingAge, trigger: trigger) {
+                clearArmed()
+                Self.logDisarm(.mainStalled)
+                onMain { $0.onCancel?() }
+                return Unmanaged.passUnretained(event)
+            }
 
             // Ahead of the hotkey match: a key can carry a modifier that isn't down, so plain Tab
-            // advances and every key is swallowed (#211). The session state is read now, not when
-            // the key was made, so a lagging tap sees a release still queued; recheck shortly instead.
+            // advances and every key is swallowed (#211). The keyboard and session states are read now,
+            // not when the key was made, so ArmCheck.onKey allows for a release still queued behind it.
             if !sticky, let heldBinding = activeBinding, kc != Self.kcEscape, kc != Self.kcReturn, kc != Self.kcKeypadEnter {
-                if !heldBinding.modifiersHeld(flags) {
-                    clearArmed()
-                    onMain { $0.onCommit?(false) }
-                    return Unmanaged.passUnretained(event)
-                }
-                if !heldBinding.modifiersHeld(CGEventSource.flagsState(.combinedSessionState)) {
+                let verdict = ArmCheck.onKey(
+                    sticky: false,
+                    trigger: trigger,
+                    event: heldBinding.modifiersHeld(flags),
+                    hardware: heldBinding.modifiersHeld(CGEventSource.flagsState(.hidSystemState)),
+                    session: heldBinding.modifiersHeld(CGEventSource.flagsState(.combinedSessionState)),
+                    hardwareSteady: CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .flagsChanged)
+                )
+                switch verdict {
+                case .keep:
+                    break
+                case .recheck:
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
                         self?.recoverIfReleaseWasMissed()
                     }
+                case .release(let reason):
+                    clearArmed()
+                    Self.logDisarm(reason)
+                    onMain { $0.onCommit?(false) }
+                    return Unmanaged.passUnretained(event)
                 }
             }
 
@@ -401,7 +498,9 @@ final class HotkeyManager {
                 guard let binding = HotkeyConfig.shared[slot],
                       binding.matchesTrigger(keyCode: kc, flags: flags) else { continue }
                 if shouldPassThrough(armed: activeBinding != nil) { return Unmanaged.passUnretained(event) }
-                armOrAdvance(style, binding: binding, shift: shift, isRepeat: isRepeat)
+                let untracked = event.getIntegerValueField(.eventSourceUnixProcessID) != 0
+                    || !binding.modifiersHeld(CGEventSource.flagsState(.hidSystemState))
+                armOrAdvance(style, binding: binding, shift: shift, isRepeat: isRepeat, untracked: untracked)
                 return nil
             }
 
@@ -534,7 +633,7 @@ final class HotkeyManager {
         DispatchQueue.main.async { [weak self] in self.map(f) }
     }
 
-    private func armOrAdvance(_ style: ArmStyle, binding: HotkeyBinding, shift: Bool, isRepeat: Bool) {
+    private func armOrAdvance(_ style: ArmStyle, binding: HotkeyBinding, shift: Bool, isRepeat: Bool, untracked: Bool) {
         var effective = style
         effective.sticky = style.sticky || UserDefaults.standard.bool(forKey: SwitchPreferences.stickyModeKey)
         effective.reverse = shift
@@ -546,6 +645,7 @@ final class HotkeyManager {
             armedSticky = effective.sticky
             armedAt = Date()
             keysWhileArmed = 0
+            armedUntracked = untracked
             advanced = false
         } else {
             advanced = true
@@ -591,23 +691,56 @@ final class HotkeyManager {
     }
 
     /// Main thread. Clears the arm main has shown, never a newer one whose onArm is still queued.
-    func clearShownArm() {
+    /// True when there was such an arm to clear.
+    @discardableResult
+    func clearShownArm() -> Bool {
         stateLock.lock()
-        if armGen == shownArmGen { clearArmedLocked() }
+        defer { stateLock.unlock() }
+        guard armedBinding != nil, armGen == shownArmGen else { return false }
+        clearArmedLocked()
+        return true
+    }
+
+    static func logDisarm(_ reason: DisarmReason) {
+        log.error("letting go of the hotkey: \(reason.rawValue, privacy: .public)")
+    }
+
+    /// Main thread, every second while the picker is open and armed. Lets go of an arm whose release never
+    /// reached the tap, so it can't keep the keys for long whatever stopped the release (#211, #198).
+    /// hidden: the panel is ordered in but none of it is on screen.
+    func checkArm(hidden: Bool) {
+        let hardware = CGEventSource.flagsState(.hidSystemState)
+        let session = CGEventSource.flagsState(.combinedSessionState)
+        stateLock.lock()
+        // Never an arm whose onArm is still queued: it would open a picker with nothing armed.
+        guard let binding = armedBinding, armGen == shownArmGen else {
+            stateLock.unlock()
+            return
+        }
+        if tickArmGen != armGen {
+            tickArmGen = armGen
+            tickCounts = ArmCheck.TickCounts()
+        }
+        let verdict = ArmCheck.onTick(&tickCounts, sticky: armedSticky, untracked: armedUntracked, hidden: hidden,
+                                      hardware: binding.modifiersHeld(hardware), session: binding.modifiersHeld(session))
+        if verdict != nil { clearArmedLocked() }
         stateLock.unlock()
+        guard let verdict else { return }
+        Self.logDisarm(verdict.reason)
+        if verdict.commit { onCommit?(false) } else { onCancel?() }
     }
 
     /// Main thread, every second while armed. Says why a long arm hasn't ended; counts keys, never which (#211).
-    func logLongArm(onScreen: Bool) {
+    func logLongArm(orderedIn: Bool, unoccluded: Bool) {
         stateLock.lock()
         let age = armedAt.map { Int(Date().timeIntervalSince($0)) } ?? 0
-        let sticky = armedSticky, keys = keysWhileArmed
+        let sticky = armedSticky, keys = keysWhileArmed, untracked = armedUntracked
         let need = armedBinding?.cgFlags.rawValue ?? 0
         stateLock.unlock()
         guard age >= 5, age % 5 == 0 else { return }
         let session = CGEventSource.flagsState(.combinedSessionState).rawValue
         let hardware = CGEventSource.flagsState(.hidSystemState).rawValue
-        Self.log.notice("armed \(age)s, sticky \(sticky), panel on screen \(onScreen), keys taken \(keys), needs \(need, format: .hex), session \(session, format: .hex), hardware \(hardware, format: .hex)")
+        Self.log.notice("armed \(age, privacy: .public)s, sticky \(sticky, privacy: .public), keyboard untracked \(untracked, privacy: .public), panel ordered in \(orderedIn, privacy: .public), on screen \(unoccluded, privacy: .public), keys taken \(keys, privacy: .public), needs \(need, format: .hex, privacy: .public), session \(session, format: .hex, privacy: .public), hardware \(hardware, format: .hex, privacy: .public)")
     }
 
     func setSuspended(_ value: Bool) {
@@ -618,21 +751,24 @@ final class HotkeyManager {
     }
 
     func recoverIfReleaseWasMissed() {
-        let hardware = CGEventSource.flagsState(.combinedSessionState)
+        let session = CGEventSource.flagsState(.combinedSessionState)
         stateLock.lock()
-        guard let binding = armedBinding, !armedSticky, !binding.modifiersHeld(hardware) else {
+        guard let binding = armedBinding, !armedSticky, !binding.modifiersHeld(session) else {
             stateLock.unlock()
             return
         }
         clearArmedLocked()
         stateLock.unlock()
+        Self.logDisarm(.sessionUp)
         onMain { $0.onCommit?(false) }
     }
 
     func reload() {
         performOnTapThread { [weak self] in
-            self?.uninstallTap()
-            self?.installTap()
+            // Several can queue while the thread is stuck; the first that works is enough.
+            guard let self, !self.tapIsLive else { return }
+            self.uninstallTap()
+            self.installTap()
         }
     }
 
