@@ -1,21 +1,18 @@
 import AppKit
 import SwiftUI
 
-private enum SettingsTab: String, SettingChoice {
+enum SettingsTab: String, SettingChoice {
     case general, picker, appearance, permissions, about
 }
 
 /// The card behind a group of settings rows, also used by the Permissions rows.
 struct SettingsRowBackground: View {
-    @Environment(\.colorScheme) private var scheme
-
     var body: some View {
-        // The light window is white, the same as controlBackgroundColor, so a light card is tinted and outlined instead.
         RoundedRectangle(cornerRadius: 10, style: .continuous)
-            .fill(scheme == .dark ? Color(nsColor: .controlBackgroundColor).opacity(0.5) : Color.black.opacity(0.025))
+            .fill(Theme.cardFill)
             .overlay(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .stroke(Color.primary.opacity(scheme == .dark ? 0.06 : 0.09), lineWidth: 1)
+                    .stroke(Theme.cardStroke, lineWidth: 1)
             )
     }
 }
@@ -32,6 +29,10 @@ struct SettingsView: View {
     /// Outside conditions some rows depend on, read when Settings opens and whenever Switch comes forward.
     @State private var screenRecordingGranted = CGPreflightScreenCaptureAccess()
     @State private var displayCount = NSScreen.screens.count
+
+    init(initialTab: SettingsTab = .general) {
+        _tab = State(initialValue: initialTab)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -50,6 +51,9 @@ struct SettingsView: View {
         }
         // 420 tall fits the About tab under the tab bar without squeezing it.
         .frame(minWidth: 500, maxWidth: .infinity, minHeight: 420, maxHeight: .infinity)
+        .themedText()
+        .tint(prefs.accent.color)
+        .background(Theme.windowBackground)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             model.refreshLoginItem()
             screenRecordingGranted = CGPreflightScreenCaptureAccess()
@@ -65,10 +69,10 @@ struct SettingsView: View {
                 Button {
                     tab = t
                 } label: {
-                    // The selected label stays .primary: light accents like peach are too faint as text on white.
+                    // The selected label stays .primary: light accents like peach are too faint as text on the light window.
                     Text(t.label)
                         .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(tab == t ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
+                        .foregroundStyle(tab == t ? AnyShapeStyle(Theme.text) : AnyShapeStyle(Theme.textSecondary))
                         .padding(.horizontal, 14)
                         .padding(.vertical, 7)
                         .background(
@@ -316,14 +320,7 @@ struct SettingsView: View {
 
     private var blurPreview: some View {
         ZStack {
-            LinearGradient(
-                colors: [
-                    Color(red: 0.36, green: 0.42, blue: 0.92),
-                    Color(red: 0.86, green: 0.44, blue: 0.78),
-                    Color(red: 0.98, green: 0.68, blue: 0.42)
-                ],
-                startPoint: .topLeading, endPoint: .bottomTrailing
-            )
+            LinearGradient(colors: Theme.previewGradient, startPoint: .topLeading, endPoint: .bottomTrailing)
             HStack(spacing: 8) {
                 ForEach(0..<3, id: \.self) { _ in
                     RoundedRectangle(cornerRadius: 5, style: .continuous)
@@ -332,7 +329,7 @@ struct SettingsView: View {
                 }
             }
             .padding(14)
-            .background(prefs.backgroundBlur.material)
+            .background(PickerBackdrop(blur: prefs.backgroundBlur, behindWindow: false))
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .padding(18)
         }
@@ -417,7 +414,7 @@ struct SettingsView: View {
     private func appOrderRow(name: String) -> some View {
         HStack(spacing: 8) {
             Image(systemName: "line.3.horizontal")
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(Theme.textTertiary)
                 .font(.system(size: 11))
                 .accessibilityHidden(true)
             if let icon = NSWorkspace.shared.runningApplications.first(where: { $0.localizedName == name })?.icon {
@@ -555,7 +552,7 @@ struct SettingsView: View {
                 Text(name).font(.system(size: 12))
                 Text(bundleID)
                     .font(.system(size: 10, design: .monospaced))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(Theme.textTertiary)
                     .lineLimit(1)
             }
             Spacer()
@@ -611,7 +608,7 @@ struct SettingsView: View {
                         }
                         Text(prefs.accent.label)
                             .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Theme.textSecondary)
                         caption("Colors the picker's selection and the controls in Settings.")
                     }
                     .settingsCard()
@@ -831,7 +828,7 @@ struct SettingsView: View {
                 Text(title.uppercased())
                     .font(.system(size: 10, weight: .semibold, design: .monospaced))
                     .tracking(1.4)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.textSecondary)
                     .accessibilityLabel(title)
                     .accessibilityAddTraits(.isHeader)
             }
@@ -880,7 +877,7 @@ struct SettingsView: View {
                     Text(value)
                         .font(.system(size: 12, weight: .medium))
                         .monospacedDigit()
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.textSecondary)
                         .lineLimit(1)
                         .opacity(off == nil ? 1 : 0.5)
                         .accessibilityHidden(true)
@@ -915,7 +912,7 @@ struct SettingsView: View {
             Image(systemName: "info.circle")
         }
         .font(.system(size: 11))
-        .foregroundStyle(.secondary)
+        .foregroundStyle(Theme.textSecondary)
     }
 
     private func rowHint(_ detail: String, _ reason: String?) -> String {
@@ -925,19 +922,19 @@ struct SettingsView: View {
     private func caption(_ text: String) -> some View {
         Text(text)
             .font(.system(size: 11))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Theme.textSecondary)
     }
 
     private func emptyNote(_ text: String) -> some View {
         Text(text)
             .font(.system(size: 11))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Theme.textSecondary)
     }
 
     private func removeButton(_ label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: "xmark.circle.fill")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.textSecondary)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
@@ -1003,7 +1000,7 @@ struct SettingsView: View {
                 Circle().fill(choice.color)
                 if active {
                     Circle()
-                        .stroke(Color.primary.opacity(0.9), lineWidth: 2)
+                        .stroke(Theme.text.opacity(0.9), lineWidth: 2)
                         .padding(-3)
                 }
             }

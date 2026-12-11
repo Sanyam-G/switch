@@ -26,6 +26,7 @@ final class UtilityWindow: NSObject, NSWindowDelegate {
             defer: false
         )
         win.title = "Switch Settings"
+        Theme.style(win)
         win.contentViewController = host
         // After contentViewController, which can resize the window to the hosting view.
         win.setContentSize(NSSize(width: 500, height: 460))
@@ -43,6 +44,7 @@ final class UtilityWindow: NSObject, NSWindowDelegate {
             defer: false
         )
         win.title = "About Switch"
+        Theme.style(win)
         win.contentMinSize = NSSize(width: 380, height: 360)
         win.contentViewController = host
         win.center()

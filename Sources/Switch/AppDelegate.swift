@@ -36,6 +36,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var cancellables: Set<AnyCancellable> = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        #if DEBUG
+        DebugSnapshot.runIfRequested()
+        #endif
         NSApp.setActivationPolicy(.accessory)
         AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.5)
         Diagnostics.markLaunch()
@@ -298,6 +301,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 defer: false
             )
             win.title = "Switch"
+            Theme.style(win)
             win.contentViewController = host
             win.center()
             win.isReleasedWhenClosed = false

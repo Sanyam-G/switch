@@ -32,7 +32,7 @@ struct OnboardingView: View {
                          : model.requiresScreenCapture ? "Accessibility is required; Screen Recording adds thumbnails."
                          : "One permission before you can switch windows.")
                         .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
@@ -61,7 +61,7 @@ struct OnboardingView: View {
                 } else {
                     Text("Click Open System Settings and turn on Switch. This window updates on its own.")
                         .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
@@ -82,6 +82,7 @@ struct OnboardingView: View {
         .padding(showsDone ? 20 : 24)
         .frame(width: showsDone ? 440 : nil)
         .frame(maxWidth: showsDone ? nil : .infinity, alignment: .leading)
+        .themedText()
         .background(HostWindowReader(host: host))
         .onAppear { model.startPolling() }
         .onDisappear { model.stopPolling() }
@@ -91,13 +92,13 @@ struct OnboardingView: View {
         HStack(spacing: 12) {
             Image(systemName: granted ? "checkmark.circle.fill" : "circle.dashed")
                 .font(.system(size: 18))
-                .foregroundStyle(granted ? Color.green : Color.secondary)
+                .foregroundStyle(granted ? Color.green : Theme.textSecondary)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(name).font(.system(size: 13, weight: .medium))
                 Text(detail)
                     .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .accessibilityElement(children: .combine)

@@ -56,7 +56,7 @@ final class KeyRecorderNSView: NSView {
         layer?.cornerRadius = 6
         layer?.cornerCurve = .continuous
         layer?.borderWidth = 1
-        layer?.borderColor = NSColor.separatorColor.cgColor
+        layer?.borderColor = Theme.fieldStrokeNS.cgColor
 
         label.alignment = .center
         label.font = .monospacedSystemFont(ofSize: 12, weight: .medium)
@@ -202,19 +202,19 @@ final class KeyRecorderNSView: NSView {
     private func applyColors() {
         if recording {
             label.stringValue = "Press a key…"
-            label.textColor = .secondaryLabelColor
+            label.textColor = Theme.textSecondaryNS
             layer?.borderColor = accentNSColor.cgColor
             layer?.backgroundColor = accentNSColor.withAlphaComponent(0.10).cgColor
         } else {
             if let binding {
                 label.stringValue = binding.displayString
-                label.textColor = .labelColor
+                label.textColor = Theme.textNS
             } else {
                 label.stringValue = "Not set"
-                label.textColor = .tertiaryLabelColor
+                label.textColor = Theme.textTertiaryNS
             }
-            layer?.borderColor = NSColor.separatorColor.cgColor
-            layer?.backgroundColor = NSColor.controlBackgroundColor.withAlphaComponent(0.6).cgColor
+            layer?.borderColor = Theme.fieldStrokeNS.cgColor
+            layer?.backgroundColor = Theme.fieldNS.cgColor
         }
     }
 }

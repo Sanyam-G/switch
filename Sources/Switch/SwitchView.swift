@@ -42,7 +42,6 @@ struct SwitchView: View {
     @State private var hasMouseMovedSinceOpen = false
     @State private var lastSelectionFromMouse = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorScheme) private var colorScheme
 
     private func handleHover(_ isHovering: Bool, windowID: CGWindowID, index: Int) {
         guard !prefs.disableMouse else { return }
@@ -105,8 +104,7 @@ struct SwitchView: View {
 
     private var showHeader: Bool { model.showsHeader }
 
-    /// Behind a thumbnail or icon. The dark theme's strength turns into heavy grey frames on the light material.
-    private var thumbnailWell: Color { Color.black.opacity(colorScheme == .dark ? 0.22 : 0.08) }
+    private var thumbnailWell: Color { Theme.thumbnailWell }
 
     /// The header and hint strip text starts where the content does: a tile's edge in the grid, a row's icon in the list.
     private var chromeInset: CGFloat {
@@ -143,15 +141,9 @@ struct SwitchView: View {
             grid
             if prefs.showHintStrip { hintStrip }
         }
+        .themedText()
         .frame(width: model.panelSize.width, height: model.panelSize.height)
-        .background {
-            // SwiftUI materials don't sample behind the panel pre-Tahoe (#81).
-            if #available(macOS 26.0, *) {
-                Rectangle().fill(prefs.backgroundBlur.material)
-            } else {
-                VisualEffectBackdrop(material: prefs.backgroundBlur.nsMaterial, blendingMode: .behindWindow)
-            }
-        }
+        .background { PickerBackdrop(blur: prefs.backgroundBlur) }
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .scaleEffect(panelScale)
         .offset(y: panelYOffset)
@@ -177,7 +169,7 @@ struct SwitchView: View {
             if !model.filterText.isEmpty {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.textSecondary)
                 Text(model.filterText)
                     .font(.system(size: 14, weight: .medium, design: .monospaced))
                     .foregroundStyle(.primary)
@@ -187,7 +179,7 @@ struct SwitchView: View {
                 let n = model.filteredWindows.count
                 Text(isSpaceMode ? "\(n) \(n == 1 ? "Space" : "Spaces")" : "\(n)")
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.textSecondary)
                     .monospacedDigit()
             }
         }
@@ -253,10 +245,10 @@ struct SwitchView: View {
         VStack(spacing: 8) {
             Image(systemName: model.filterText.isEmpty ? "rectangle.stack" : "magnifyingglass")
                 .font(.system(size: 20, weight: .medium))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(Theme.textTertiary)
             Text(model.filterText.isEmpty ? "No windows" : "No matches")
                 .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.textSecondary)
         }
         .transition(.scale(scale: 0.98).combined(with: .opacity))
     }
@@ -269,8 +261,7 @@ struct SwitchView: View {
         }
         .padding(.horizontal, chromeInset)
         .frame(height: PickerLayout.hintStripHeight)
-        // A light band on the light material reads as grey dirt at the dark theme's strength.
-        .background(Color.black.opacity(colorScheme == .dark ? 0.18 : 0.06))
+        .background(Theme.hintStrip)
     }
 
     private func hintRow(optional: Bool) -> some View {
@@ -365,11 +356,11 @@ struct SwitchView: View {
                 .padding(.vertical, 1)
                 .background(
                     RoundedRectangle(cornerRadius: 3, style: .continuous)
-                        .fill(Color.primary.opacity(0.10))
+                        .fill(Theme.keyCap)
                 )
             Text(label)
                 .font(.system(size: 11))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.textSecondary)
         }
         .fixedSize()
         .help(label)
@@ -444,10 +435,10 @@ struct SwitchView: View {
                 if !window.title.isEmpty {
                     Text("·")
                         .font(.system(size: 12))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(Theme.textTertiary)
                     Text(titleFirst ? window.appName : window.title)
                         .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.textSecondary)
                         .lineLimit(1)
                 }
                 Spacer(minLength: 0)
@@ -493,7 +484,7 @@ struct SwitchView: View {
                 if !window.title.isEmpty {
                     Text(titleFirst ? window.appName : window.title)
                         .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.textSecondary)
                         .lineLimit(1)
                 }
             }
@@ -585,7 +576,7 @@ private struct SelectionChrome: ViewModifier {
                 ZStack {
                     if hovered && !selected {
                         RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                            .fill(Color.primary.opacity(0.06))
+                            .fill(Theme.rowHover)
                     }
                     if selected {
                         RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)

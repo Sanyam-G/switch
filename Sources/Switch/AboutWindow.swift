@@ -19,17 +19,17 @@ struct AboutView: View {
                     .font(.system(size: 22, weight: .semibold))
                 Text("Version \(BuildInfo.versionLine)")
                     .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.textSecondary)
                 if let stamp = BuildInfo.stamp {
                     Text(stamp)
                         .font(.system(size: 10, design: .monospaced))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(Theme.textTertiary)
                         .textSelection(.enabled)
                 }
             }
             Text("Keyboard-driven window switcher for macOS.")
                 .font(.system(size: 12))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.textSecondary)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 24)
 
@@ -58,11 +58,12 @@ struct AboutView: View {
             Spacer(minLength: 0)
             Text("© 2026 Sanyam Garg")
                 .font(.system(size: 10))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(Theme.textTertiary)
                 .padding(.bottom, 12)
         }
         .frame(width: 380, height: 340)
         .padding(.vertical, 8)
+        .themedText()
     }
 }
 
@@ -74,7 +75,7 @@ private struct AboutPill: View {
             .font(.system(size: 11, weight: .medium))
             .padding(.horizontal, 11)
             .padding(.vertical, 5)
-            .background(Color.primary.opacity(0.06))
+            .background(Theme.subtleFill)
             .foregroundStyle(.primary)
             .clipShape(Capsule())
     }
@@ -110,8 +111,8 @@ private struct CopyDiagnosticsButton: View {
             .font(.system(size: 11, weight: .medium))
             .padding(.horizontal, 12)
             .padding(.vertical, 5)
-            .background(Color.primary.opacity(0.06))
-            .foregroundStyle(phase == .collecting ? .secondary : .primary)
+            .background(Theme.subtleFill)
+            .foregroundStyle(phase == .collecting ? Theme.textSecondary : Theme.text)
             .clipShape(Capsule())
             .contentShape(Capsule())
         }
