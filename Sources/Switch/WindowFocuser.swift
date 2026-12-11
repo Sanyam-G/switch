@@ -4,6 +4,9 @@ import os
 
 enum WindowFocuser {
     private static var focusGen = 0  // main thread only
+    /// Bumped by every pick and by the picker opening: a landing check from an earlier pick must not
+    /// switch Space or activate anything under an open picker. Main thread only.
+    private static var landingGen = 0
     /// Cross-Space picks only: one line per pick and one per landing check, so a #217 log shows each step.
     static let log = Logger(subsystem: "com.sanyamgarg.switch", category: "focus")
 
@@ -11,6 +14,7 @@ enum WindowFocuser {
     /// Spaces mode passes false so picking a Space goes there instead.
     static func focus(_ window: WindowInfo, bringHere: Bool = true) {
         focusGen &+= 1
+        landingGen &+= 1
         if window.isWindowless {
             let app = NSRunningApplication(processIdentifier: window.pid)
             if app?.isHidden == true { app?.unhide() }
@@ -166,6 +170,12 @@ enum WindowFocuser {
     // cross-Space pick checks where it landed and, until it has, tries the next step.
     private static let landingCheckDelay = 0.2
 
+    /// The picker is opening: stop an earlier pick's landing steps. Its #57 recheck stays, since the
+    /// picker can still be cancelled and that pick then stands.
+    static func cancelLanding() {
+        landingGen &+= 1
+    }
+
     /// Where a cross-Space pick stands a moment after it. Pure, so tools can check it without a Space.
     struct Landing {
         let windowID: CGWindowID
@@ -208,9 +218,12 @@ enum WindowFocuser {
 
     private static func checkLanding(_ window: WindowInfo, element: AXUIElement?, frontAtPick: pid_t?,
                                      steps: ArraySlice<LandingStep>, after: String = "raise") {
-        let gen = focusGen
+        let gen = landingGen
         DispatchQueue.main.asyncAfter(deadline: .now() + landingCheckDelay) {
-            guard gen == focusGen else { return }  // a later pick owns focus now
+            guard gen == landingGen else {  // a later pick, or the picker opening, owns focus now
+                log.notice("window \(window.id, privacy: .public): later pick or picker open, not checking after \(after, privacy: .public)")
+                return
+            }
             let interval = Perf.begin("Landing check")
             let landing = readLanding(of: window)
             Perf.end("Landing check", interval)
@@ -279,6 +292,8 @@ enum WindowFocuser {
                 return true
             }
             NSApp.activate(ignoringOtherApps: true)
+            // Only a later pick skips the hand-back (it activates its own app). The picker opening
+            // doesn't: cancelled, it would leave Switch active with no window of its own.
             let gen = focusGen
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
                 if gen == focusGen { handBack() }
