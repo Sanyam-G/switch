@@ -11,6 +11,9 @@ enum PickerLayout {
     /// Pinned on the row: two text lines need 32pt, a preview 50pt, plus 6pt above and below.
     static func listRowHeight(preview: Bool, icon: CGFloat) -> CGFloat { max(preview ? listPreviewSize.height : 32, icon) + 12 }
     static let listPreviewSize = CGSize(width: 88, height: 50)
+    static let listHorizontalPadding: CGFloat = 14
+    /// A list row's own inset, so its icon sits listHorizontalPadding + listRowInset from the panel edge.
+    static let listRowInset: CGFloat = 10
     static let gridSpacing: CGFloat = 14
     static let gridHorizontalPadding: CGFloat = 22
     static let gridTopPadding: CGFloat = 4
@@ -39,6 +42,7 @@ struct SwitchView: View {
     @State private var hasMouseMovedSinceOpen = false
     @State private var lastSelectionFromMouse = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
 
     private func handleHover(_ isHovering: Bool, windowID: CGWindowID, index: Int) {
         guard !prefs.disableMouse else { return }
@@ -100,6 +104,13 @@ struct SwitchView: View {
     }
 
     private var showHeader: Bool { model.showsHeader }
+
+    /// The header and hint strip text starts where the content does: a tile's edge in the grid, a row's icon in the list.
+    private var chromeInset: CGFloat {
+        isSpaceMode || prefs.verticalList
+            ? PickerLayout.listHorizontalPadding + PickerLayout.listRowInset
+            : PickerLayout.gridHorizontalPadding
+    }
 
     private var isSpaceMode: Bool { model.mode == .spaces }
     private var animationsEnabled: Bool { !prefs.disableAnimations && !reduceMotion }
@@ -173,11 +184,11 @@ struct SwitchView: View {
                 let n = model.filteredWindows.count
                 Text(isSpaceMode ? "\(n) \(n == 1 ? "Space" : "Spaces")" : "\(n)")
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
                     .monospacedDigit()
             }
         }
-        .padding(.horizontal, 22)
+        .padding(.horizontal, chromeInset)
         .frame(height: PickerLayout.headerHeight)
     }
 
@@ -197,7 +208,7 @@ struct SwitchView: View {
                                         .id(w.id)
                                 }
                             }
-                            .padding(.horizontal, 14)
+                            .padding(.horizontal, PickerLayout.listHorizontalPadding)
                             .padding(.vertical, 1) // room for the selection ring's stroke
                         } else {
                             LazyVGrid(columns: gridColumns, spacing: PickerLayout.gridSpacing) {
@@ -253,9 +264,10 @@ struct SwitchView: View {
             hintRow(optional: true)
             hintRow(optional: false)
         }
-        .padding(.horizontal, 22)
+        .padding(.horizontal, chromeInset)
         .frame(height: PickerLayout.hintStripHeight)
-        .background(Color.black.opacity(0.18))
+        // A light band on the light material reads as grey dirt at the dark theme's strength.
+        .background(Color.black.opacity(colorScheme == .dark ? 0.18 : 0.06))
     }
 
     private func hintRow(optional: Bool) -> some View {
@@ -513,7 +525,7 @@ struct SwitchView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
             }
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, PickerLayout.listRowInset)
         .frame(height: PickerLayout.listRowHeight(preview: prefs.showThumbnails && prefs.verticalShowPreview, icon: prefs.appIconSize))
         .frame(maxWidth: .infinity, alignment: .leading)
         .modifier(SelectionChrome(selected: selected, hovered: hovered, cornerRadius: 8, accent: prefs.accent.color, namespace: selectionNS, selectedValue: model.selected, animated: animationsEnabled))
