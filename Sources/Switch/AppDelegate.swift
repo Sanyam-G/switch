@@ -119,7 +119,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // Watchdog: installs the tap as soon as Accessibility is granted. Armed with no panel on screen
         // means the tap is consuming keystrokes for a picker that doesn't exist (the "keyboard stops
-        // working until Switch quits" report), so clear it. model.arm sets visible before scheduling the present.
+        // working until Switch quits" report), so clear it, and HotkeyManager.checkArm lets go of an arm
+        // whose release never came. model.arm sets visible before scheduling the present.
         watchdog = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
@@ -128,17 +129,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if self.servicesStarted { self.hotkey?.syncTap(trusted: trusted) }
                 let tapMissing = self.servicesStarted && self.hotkey?.tapIsMissing(trusted: trusted) == true
                 self.statusBar?.setWarning(Self.hotkeyWarning(tapMissing: tapMissing))
-                guard let hotkey = self.hotkey, let model = self.model else { return }
+                guard let hotkey = self.hotkey, let model = self.model, let window = self.window else { return }
                 guard hotkey.isArmed else { return }
-                hotkey.logLongArm(onScreen: self.window?.isVisible == true)
+                let orderedIn = window.isVisible
+                let unoccluded = window.occlusionState.contains(.visible)
+                hotkey.logLongArm(orderedIn: orderedIn, unoccluded: unoccluded)
                 if !model.visible {
-                    hotkey.clearShownArm()
-                } else if self.pendingPresent == nil && self.window?.isVisible == false {
+                    if hotkey.clearShownArm() { HotkeyManager.logDisarm(.noPicker) }
+                } else if self.pendingPresent == nil && !orderedIn {
                     // Off screen with model.visible set. The likely cause is Switch being hidden, which is unproven (#211).
                     HotkeyManager.log.error("picker open but not on screen, closing it")
                     cancelAndDismiss()
                 } else {
-                    hotkey.recoverIfReleaseWasMissed()
+                    hotkey.checkArm(hidden: self.pendingPresent == nil && !unoccluded)
                 }
             }
         }
