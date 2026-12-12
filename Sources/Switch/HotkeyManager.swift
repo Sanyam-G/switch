@@ -16,6 +16,7 @@ final class HotkeyManager {
         var currentDisplayOnly = false
         /// Shift held at arm: start from the least-recent window, like native ⌘⇧Tab (#144).
         var reverse = false
+        var commandTab = false
     }
 
     private static let armSlots: [(slot: HotkeyConfig.Slot, style: ArmStyle)] = [
@@ -42,6 +43,7 @@ final class HotkeyManager {
     /// True for a sticky-mode quick tap: the picker never showed, so commit the previous window (#96).
     var onCommit: ((Bool) -> Void)?
     var onCancel: (() -> Void)?
+    var onEscape: (() -> Void)?
     var onCloseSelected: (() -> Void)?
     var onQuitSelected: (() -> Void)?
     var onHideSelected: (() -> Void)?
@@ -532,7 +534,7 @@ final class HotkeyManager {
                 let actionModifierMatches = cmd && extraModifiers.isEmpty && (sticky || !typeToFilter || shift)
                 if kc == Self.kcEscape {
                     clearArmed()
-                    onMain { $0.onCancel?() }
+                    onMain { $0.onEscape?() }
                     return nil
                 }
                 if kc == Self.kcReturn || kc == Self.kcKeypadEnter {
@@ -653,6 +655,7 @@ final class HotkeyManager {
         var effective = style
         effective.sticky = style.sticky || UserDefaults.standard.bool(forKey: SwitchPreferences.stickyModeKey)
         effective.reverse = shift
+        effective.commandTab = binding == .defaultAllWindows && style.mode == .allWindows && !shift && !isRepeat
         stateLock.lock()
         let isFirst = armedBinding == nil
         if isFirst {

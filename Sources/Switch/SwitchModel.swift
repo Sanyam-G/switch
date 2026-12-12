@@ -36,6 +36,10 @@ final class SwitchModel: ObservableObject {
     private var refreshTimer: Timer?
     private var prewarmTimer: Timer?
     private var armGeneration = 0
+    private var match: LeagueMatch?
+    private enum MatchPhase { case idle, loading, commitOnLoad, hiding }
+    private var matchPhase = MatchPhase.idle
+    private var pendingFocus: Task<Void, Never>?
     private var armFrontmostPID: pid_t?
     private var armFrontmostBundleID: String?
     private var armSelfHadKeyWindow = false
@@ -135,6 +139,7 @@ final class SwitchModel: ObservableObject {
         firstThumbnailLogged = false
         armGeneration &+= 1
         let gen = armGeneration
+        cancelPendingFocus()
         WindowFocuser.cancelLanding()
         self.mode = style.mode
         stickySession = style.sticky
@@ -146,6 +151,12 @@ final class SwitchModel: ObservableObject {
         filterText = ""
         pointerWindowID = nil
         let frontApp = NSWorkspace.shared.frontmostApplication
+        matchPhase = .idle
+        if let match, match.app.isTerminated || !match.app.isHidden { self.match = nil }
+        if style.commandTab, let game = LeagueMatch.frontmost(frontApp) {
+            match = game
+            WindowMRU.touch(game.window.id)
+        }
         armFrontmostPID = frontApp?.processIdentifier
         armFrontmostBundleID = frontApp?.bundleIdentifier
         armSelfHadKeyWindow = NSApp.keyWindow != nil
@@ -158,6 +169,24 @@ final class SwitchModel: ObservableObject {
         }
         if let interval { Perf.signposter.endInterval("Arm", interval, "\(self.windows.count) windows") }
         visible = true
+        // Choose from the pre-hide order. Hiding can activate an unrelated window and reorder the list.
+        if let match, match.app == frontApp {
+            if windows.isEmpty {
+                // A quick tap can beat the launch sweep. Choose the target before asking League to hide.
+                matchPhase = .loading
+                WindowStore.shared.refresh { [weak self] snap in
+                    guard let self, self.armGeneration == gen, self.visible else { return }
+                    guard match.app.isActive else { self.cancel(); return }
+                    let released = self.matchPhase == .commitOnLoad
+                    self.apply(snapshot: snap, initial: true)
+                    self.hideMatch(match)
+                    if released { self.commit(stickyQuickTap: self.stickySession) }
+                }
+            } else {
+                hideMatch(match)
+            }
+            return
+        }
         WindowStore.shared.refresh { [weak self] snap in
             guard let self, self.armGeneration == gen, self.visible else { return }
             self.apply(snapshot: snap, initial: self.windows.isEmpty)
@@ -175,6 +204,13 @@ final class SwitchModel: ObservableObject {
                 self.dockBadges = badges
             }
         }
+    }
+
+    private func hideMatch(_ match: LeagueMatch) {
+        matchPhase = .idle
+        guard windows.contains(where: { $0.pid != match.window.pid }) else { return }
+        matchPhase = .hiding
+        match.app.hide()
     }
 
     private func apply(snapshot: WindowStore.Snapshot, initial: Bool) {
@@ -208,6 +244,7 @@ final class SwitchModel: ObservableObject {
                 ?? front.flatMap { p in WindowMRU.mostRecent(in: snapshot.windows.allWindows.filter { $0.pid == p }) }?.id
                 // Unstamped front-app windows, hosted ones too for Steam's helper (#206); a windowless front app leaves it nil.
                 ?? snapshot.windows.activeSpace.first { front == nil || $0.pid == front || ($0.isHosted && $0.bundleID == armFrontmostBundleID) }?.id
+            if let match, match.window.pid == front { armFrontWindowID = match.window.id }
             if mode == .spaces {
                 let reps = filteredWindows
                 if let current = reps.firstIndex(where: { !$0.isCrossSpace }), reps.count > 1 {
@@ -266,6 +303,17 @@ final class SwitchModel: ObservableObject {
         if SwitchPreferences.shared.hideMinimizedWindows {
             drop { $0.isMinimized || $0.isHidden }
         }
+        // A shield is absent from the layer-zero sweep. A match we hid must remain selectable
+        // even with hidden windows filtered out. Replace any stale borderless row for that PID.
+        if let match, !match.app.isTerminated {
+            var row = match.window
+            drop { $0.pid == row.pid }
+            if !quitPIDs.contains(row.pid), !SwitchPreferences.shared.blacklist.contains(LeagueMatch.bundleID) {
+                row.isHidden = match.app.isHidden
+                row.isWindowless = row.isHidden
+                active.append(row)
+            }
+        }
         let exclusions = SwitchPreferences.shared.titleExclusions.map { $0.lowercased() }
         if !exclusions.isEmpty {
             // Untitled windows match the app name the row shows: off-Space windows AX doesn't list (#210).
@@ -318,7 +366,8 @@ final class SwitchModel: ObservableObject {
         }
         var final = ws
         if SwitchPreferences.shared.includeWindowlessApps && mode == .allWindows {
-            let switchablePIDs = full.allPIDs
+            var switchablePIDs = full.allPIDs
+            if let match { switchablePIDs.insert(match.window.pid) }
             // Steam's windows are listed under its helper's pid (#206). Only such hosted
             // bundles count, so a second, windowless instance of an app still shows.
             let switchableBundles = Set(full.allWindows.filter(\.isHosted).compactMap(\.bundleID))
@@ -511,7 +560,8 @@ final class SwitchModel: ObservableObject {
                 self.thumbnails = self.thumbnails.filter { liveIDs.contains($0.key) }
             }
             // By the sweep's whole CG list, not its listed windows: a window one sweep skips keeps its MRU place.
-            let live = snap.windows.liveIDs
+            var live = snap.windows.liveIDs
+            if let match = self?.match, !match.app.isTerminated { live.insert(match.window.id) }
             Task.detached(priority: .utility) {
                 AXWindowCache.purge(keeping: live)
                 WindowMRU.purge(keeping: live, since: started)
@@ -674,7 +724,16 @@ final class SwitchModel: ObservableObject {
     /// For the close line in the log.
     var msSinceArm: Int { Perf.ms(since: armStartedAt) }
 
+    func cancelPendingFocus() {
+        pendingFocus?.cancel()
+        pendingFocus = nil
+    }
+
     func commit(stickyQuickTap: Bool = false) {
+        if matchPhase == .loading {
+            matchPhase = .commitOnLoad
+            return
+        }
         let list = filteredWindows
         // Sticky preselects the current window, so a quick tap flips to the previous one instead (#96).
         if stickyQuickTap, mode != .spaces, !selfFront, let front = armFrontWindowID,
@@ -683,8 +742,13 @@ final class SwitchModel: ObservableObject {
         }
         if list.indices.contains(selected) {
             // A game holding the display would keep the target underneath it (#216).
-            DisplayHolder.hideFrontmost(before: list[selected]) { panelScreen()?.displayID?.uint32Value }
-            WindowFocuser.focus(list[selected], bringHere: mode != .spaces)
+            let target = list[selected]
+            if matchPhase == .hiding, let match {
+                focusAfterHide(target, from: match)
+            } else {
+                DisplayHolder.hideFrontmost(before: target) { panelScreen()?.displayID?.uint32Value }
+                WindowFocuser.focus(target, bringHere: mode != .spaces)
+            }
             // Warm the cache once the Space transition settles so an immediate
             // re-invoke doesn't arm from a pre-switch snapshot (3s prewarm gap).
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
@@ -693,10 +757,31 @@ final class SwitchModel: ObservableObject {
         } else {
             WindowFocuser.log.notice("commit with nothing selected, \(list.count) windows listed")
         }
-        cancel()
+        clearPicker()
     }
 
-    func cancel() {
+    private func focusAfterHide(_ target: WindowInfo, from match: LeagueMatch) {
+        pendingFocus = Task {
+            guard await match.waitForHide() else { return }
+            if target.pid == match.window.pid {
+                guard !match.app.isTerminated else { return }
+            } else if !target.isWindowless {
+                guard Self.cgInfo(of: target.id)?.pid == target.pid else { return }
+            }
+            WindowFocuser.focus(target)
+        }
+    }
+
+    func cancel(escape: Bool = false) {
+        cancelPendingFocus()
+        if escape, matchPhase == .hiding, let match {
+            focusAfterHide(match.window, from: match)
+        }
+        clearPicker()
+    }
+
+    private func clearPicker() {
+        matchPhase = .idle
         visible = false
         windows = []
         filterText = ""

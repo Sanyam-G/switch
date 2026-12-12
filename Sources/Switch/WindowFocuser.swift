@@ -16,6 +16,17 @@ enum WindowFocuser {
     static func focus(_ window: WindowInfo, bringHere: Bool = true) {
         focusGen &+= 1
         landingGen &+= 1
+        // A hidden match can replace its window. Activate the existing process without reopening its bundle.
+        if window.bundleID == LeagueMatch.bundleID {
+            guard let game = NSRunningApplication(processIdentifier: window.pid),
+                  game.bundleIdentifier == window.bundleID, !game.isTerminated else { return }
+            if game.isHidden || window.isWindowless {
+                game.unhide()
+                cooperativeActivate(game)
+                WindowMRU.touch(window.id)
+                return
+            }
+        }
         if window.isWindowless {
             let app = NSRunningApplication(processIdentifier: window.pid)
             if app?.isHidden == true { app?.unhide() }

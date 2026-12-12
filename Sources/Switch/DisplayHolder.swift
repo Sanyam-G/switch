@@ -107,3 +107,43 @@ enum DisplayHolder {
         isCapturedFunction.map { $0(display) != 0 } ?? false
     }
 }
+
+/// League's exclusive match sits above the picker. Hide it on ⌘Tab so the user can cycle,
+/// and keep a way back even if the game drops its shielding window while hidden (#216).
+struct LeagueMatch {
+    static let bundleID = "com.riotgames.LeagueofLegends.GameClient"
+    let app: NSRunningApplication
+    let window: WindowInfo
+
+    static func frontmost(_ app: NSRunningApplication?) -> Self? {
+        guard let app, app.bundleIdentifier == bundleID, app.isActive,
+              let rows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]],
+              let window = surface(pid: app.processIdentifier, name: app.localizedName ?? "League of Legends", rows: rows)
+        else { return nil }
+        return Self(app: app, window: window)
+    }
+
+    // Borderless mode can fill the same display at level zero. Only the match's own shield counts.
+    static func surface(pid: pid_t, name: String, rows: [[String: Any]]) -> WindowInfo? {
+        let shield = Int(CGShieldingWindowLevel())
+        guard shield > 0 else { return nil }
+        for row in rows {
+            guard row[kCGWindowOwnerPID as String] as? pid_t == pid,
+                  let layer = row[kCGWindowLayer as String] as? Int, layer >= shield,
+                  let id = row[kCGWindowNumber as String] as? CGWindowID,
+                  let bounds = (row[kCGWindowBounds as String] as? NSDictionary).flatMap({ CGRect(dictionaryRepresentation: $0) }),
+                  WindowEnumerator.meetsListSize(bounds.size, titled: false) else { continue }
+            return WindowInfo(id: id, pid: pid, appName: name, bounds: bounds, title: "Match", bundleID: bundleID)
+        }
+        return nil
+    }
+
+    // hide() can return false even when the game releases the display a moment later.
+    @MainActor func waitForHide() async -> Bool {
+        let deadline = ContinuousClock.now + .seconds(2)
+        while !app.isHidden && !app.isTerminated && ContinuousClock.now < deadline {
+            do { try await Task.sleep(for: .milliseconds(25)) } catch { return false }
+        }
+        return !Task.isCancelled && (app.isHidden || app.isTerminated)
+    }
+}
