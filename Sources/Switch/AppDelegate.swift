@@ -72,6 +72,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.commitAndDismiss = { [weak self] in self?.finish(commit: true) }
         let cancelAndDismiss: () -> Void = { [weak self] in self?.finish(commit: false) }
         hotkey.onCancel = cancelAndDismiss
+        hotkey.onEscape = { [weak self] in self?.finish(commit: false, escape: true) }
         model.cancelAndDismiss = cancelAndDismiss
         // Closes from outside the picker say why, so a log shows what ended an arm (#211).
         let cancelBecause: (String) -> Void = { reason in
@@ -202,6 +203,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             matching: [.leftMouseDown, .rightMouseDown]
         ) { [weak self] _ in
             MainActor.assumeIsolated {
+                self?.model?.cancelPendingFocus()
                 guard let self, self.model?.visible == true else { return }
                 cancelBecause("click in another app")
             }
@@ -259,7 +261,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Every way the picker closes. clearShownArm leaves alone an arm the tap made after this one,
     /// so a stale close can't strand a fresh picker with nothing armed.
-    @MainActor private func finish(commit: Bool, stickyQuickTap: Bool = false) {
+    @MainActor private func finish(commit: Bool, stickyQuickTap: Bool = false, escape: Bool = false) {
         let interval = Perf.begin("Finish")
         if model?.visible == true {
             let keys = hotkey?.keysTakenThisArm ?? 0
@@ -270,7 +272,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Off screen first, so the picker goes on release and doesn't sit frozen through commit's AX calls.
         // The panel never activates or becomes key, so this changes nothing the focus path depends on.
         window?.dismiss()
-        if commit { model?.commit(stickyQuickTap: stickyQuickTap) } else { model?.cancel() }
+        if commit { model?.commit(stickyQuickTap: stickyQuickTap) } else { model?.cancel(escape: escape) }
         if let interval { Perf.signposter.endInterval("Finish", interval, "commit \(commit)") }
     }
 

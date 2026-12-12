@@ -24,6 +24,18 @@ func held(_ windows: [[String: Any]], _ displays: [DisplayHolder.Display]) -> Se
     DisplayHolder.heldDisplays(by: game, windows: windows, displays: displays)
 }
 
+// Only the live match's own shielding surface should trigger an early hide (#216).
+func match(_ owner: pid_t, layer: Int, bounds: CGRect = left.bounds) -> WindowInfo? {
+    var row = window(owner, layer: layer, bounds)
+    row[kCGWindowNumber as String] = CGWindowID(42)
+    return LeagueMatch.surface(pid: game, name: "League of Legends", rows: [row])
+}
+let surface = match(game, layer: shielding)
+check(surface?.id == 42 && surface?.pid == game && surface?.bounds == left.bounds, "keep the match identity and display")
+check(match(game, layer: 0) == nil, "leave borderless League alone")
+check(match(other, layer: shielding) == nil, "ignore a different app's shielding window")
+check(match(game, layer: shielding, bounds: .zero) == nil, "ignore an empty shielding window")
+
 // What holds a display.
 check(held([window(game, layer: shielding, left.bounds)], [left]) == [1], "borderless window at the shielding level holds its display")
 check(held([window(game, layer: 0, left.bounds)], [captured(left)]) == [1], "captured display with the game's window over it is held")
