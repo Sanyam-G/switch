@@ -266,6 +266,12 @@ final class SwitchModel: ObservableObject {
         if SwitchPreferences.shared.hideMinimizedWindows {
             drop { $0.isMinimized || $0.isHidden }
         }
+        // A game a pick hid to get past it, after that filter: Switch hid it, not the user (#216).
+        // Excluded apps and the current display still apply, and a game with a listed window needs no row.
+        if mode == .allWindows, let row = DisplayHolder.hiddenAppRow(), !full.allPIDs.contains(row.pid),
+           !quitPIDs.contains(row.pid), row.bundleID.map(SwitchPreferences.shared.blacklist.contains) != true {
+            active.append(row)
+        }
         let exclusions = SwitchPreferences.shared.titleExclusions.map { $0.lowercased() }
         if !exclusions.isEmpty {
             // Untitled windows match the app name the row shows: off-Space windows AX doesn't list (#210).
@@ -318,7 +324,8 @@ final class SwitchModel: ObservableObject {
         }
         var final = ws
         if SwitchPreferences.shared.includeWindowlessApps && mode == .allWindows {
-            let switchablePIDs = full.allPIDs
+            // Plus a hidden game's row from above, so it isn't listed twice.
+            let switchablePIDs = full.allPIDs.union(ws.filter(\.isWindowless).map(\.pid))
             // Steam's windows are listed under its helper's pid (#206). Only such hosted
             // bundles count, so a second, windowless instance of an app still shows.
             let switchableBundles = Set(full.allWindows.filter(\.isHosted).compactMap(\.bundleID))
@@ -340,7 +347,7 @@ final class SwitchModel: ObservableObject {
                 .sorted { ($0.localizedName ?? "") < ($1.localizedName ?? "") }
                 .map { app in
                     WindowInfo(
-                        id: CGWindowID(0xF0000000) | CGWindowID(UInt32(bitPattern: Int32(app.processIdentifier))),
+                        id: WindowInfo.appRowID(app.processIdentifier),
                         pid: app.processIdentifier,
                         appName: app.localizedName ?? "",
                         bounds: .zero,
@@ -511,7 +518,9 @@ final class SwitchModel: ObservableObject {
                 self.thumbnails = self.thumbnails.filter { liveIDs.contains($0.key) }
             }
             // By the sweep's whole CG list, not its listed windows: a window one sweep skips keeps its MRU place.
-            let live = snap.windows.liveIDs
+            var live = snap.windows.liveIDs
+            // A hidden game's row has no window in the sweep; it keeps its place until the game is back or gone.
+            if let row = DisplayHolder.hiddenAppRow() { live.insert(row.id) }
             Task.detached(priority: .utility) {
                 AXWindowCache.purge(keeping: live)
                 WindowMRU.purge(keeping: live, since: started)
@@ -684,7 +693,9 @@ final class SwitchModel: ObservableObject {
         if list.indices.contains(selected) {
             // A game holding the display would keep the target underneath it (#216).
             DisplayHolder.hideFrontmost(before: list[selected]) { panelScreen()?.displayID?.uint32Value }
-            WindowFocuser.focus(list[selected], bringHere: mode != .spaces)
+            if !DisplayHolder.bringBack(list[selected]) {
+                WindowFocuser.focus(list[selected], bringHere: mode != .spaces)
+            }
             // Warm the cache once the Space transition settles so an immediate
             // re-invoke doesn't arm from a pre-switch snapshot (3s prewarm gap).
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {

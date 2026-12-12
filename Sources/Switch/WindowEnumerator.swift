@@ -22,6 +22,11 @@ struct WindowInfo: Identifiable, Hashable {
     func isPinned(in pinned: Set<String>) -> Bool {
         bundleID.map { pinned.contains($0) } ?? false
     }
+
+    /// The id of an app's row when it has no window to list: outside the real window id range, one per process.
+    static func appRowID(_ pid: pid_t) -> CGWindowID {
+        CGWindowID(0xF0000000) | CGWindowID(UInt32(bitPattern: Int32(pid)))
+    }
 }
 
 enum WindowEnumerator {
