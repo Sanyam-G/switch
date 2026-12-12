@@ -274,7 +274,7 @@ enum WindowFocuser {
         if front == window.pid, spaces.contains(where: current.contains),
            let ref = AXHelpers.attribute(kAXFocusedWindowAttribute, of: AXHelpers.appElement(for: window.pid)),
            CFGetTypeID(ref) == AXUIElementGetTypeID() {
-            focused = AXHelpers.windowID(of: ref as! AXUIElement)
+            focused = AXHelpers.tileWindowID(of: ref as! AXUIElement)
         }
         return Landing(windowID: window.id, pid: window.pid, windowSpaces: spaces, currentSpaces: current,
                        frontPID: front, focusedID: focused)
