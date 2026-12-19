@@ -192,46 +192,6 @@ enum WindowFocuser {
         landingGen &+= 1
     }
 
-    /// Where a cross-Space pick stands a moment after it. Pure, so tools can check it without a Space.
-    struct Landing {
-        let windowID: CGWindowID
-        let pid: pid_t
-        /// Every Space the window is on; none for a minimized or closed window.
-        let windowSpaces: [Int]
-        /// The current Space of each display.
-        let currentSpaces: Set<Int>
-        let frontPID: pid_t?
-        /// The app's focused window, read only once the rest has landed; nil when unread or unknown.
-        let focusedID: CGWindowID?
-
-        var onCurrentSpace: Bool { windowSpaces.contains(where: currentSpaces.contains) }
-        var frontmost: Bool { frontPID == pid }
-        /// An app that doesn't say which window is focused (no id) is taken at its word once its Space is current.
-        var landed: Bool { onCurrentSpace && frontmost && (focusedID == nil || focusedID == windowID) }
-        /// Nothing to check against: the window left every Space (minimized, closed).
-        var unplaced: Bool { windowSpaces.isEmpty }
-
-        /// Another app came forward since the pick, so someone else moved focus. Switch itself
-        /// is frontmost for a moment during `reactivate`.
-        func movedOn(frontAtPick: pid_t?, selfPID: pid_t) -> Bool {
-            guard let frontPID else { return false }
-            return frontPID != pid && frontPID != frontAtPick && frontPID != selfPID
-        }
-    }
-
-    enum LandingStep: String {
-        /// WindowServer's own front-process call, as a click on the window does.
-        case skyLight
-        /// The app's Window-menu item for the window, when the raise path didn't already press it.
-        case windowMenu
-        /// Hand activation to Switch and back, so the app's activation is real and goes to its focused window.
-        case reactivate
-
-        static func plan(skyLight: Bool, windowMenuTried: Bool) -> [LandingStep] {
-            (skyLight ? [.skyLight] : []) + (windowMenuTried ? [] : [.windowMenu]) + [.reactivate]
-        }
-    }
-
     private static func checkLanding(_ window: WindowInfo, element: AXUIElement?, frontAtPick: pid_t?,
                                      steps: ArraySlice<LandingStep>, after: String = "raise") {
         let gen = landingGen
@@ -421,7 +381,10 @@ enum AXHelpers {
     /// The element the sweep cached for this window, only while it still reports this window's id.
     /// Nil for a destroyed window, a stale handle or one that answers for another window.
     static func cachedElement(for window: WindowInfo) -> AXUIElement? {
-        guard let cached = AXWindowCache.element(for: window.id), windowID(of: cached) == window.id else { return nil }
+        var owner: pid_t = 0
+        guard let cached = AXWindowCache.element(for: window.id),
+              AXUIElementGetPid(cached, &owner) == .success, owner == window.pid,
+              windowID(of: cached) == window.id else { return nil }
         return cached
     }
 
@@ -433,8 +396,8 @@ enum AXHelpers {
     /// earlier AX clients, so the scan finds them (#176).
     static func element(for window: WindowInfo, in axWindows: [AXUIElement]) -> AXUIElement? {
         if let live = axWindows.first(where: { windowID(of: $0) == window.id }) { return live }
-        if let cached = AXWindowCache.element(for: window.id) { return cached }
-        guard window.isCrossSpace, let found = scanForWindow(pid: window.pid, wid: window.id) else { return nil }
+        if let cached = cachedElement(for: window) { return cached }
+        guard window.isCrossSpace, let found = scanForWindows(pid: window.pid, ids: [window.id])[window.id] else { return nil }
         AXWindowCache.store(found, for: window.id)
         return found
     }
@@ -442,20 +405,24 @@ enum AXHelpers {
     // Element ids count up from 0 over the app's lifetime (~40µs per probe).
     // ponytail: linear scan capped at 0.3s, misses windows created after
     // ~7k other elements; walk in the background at launch if that bites.
-    private static func scanForWindow(pid: pid_t, wid: CGWindowID) -> AXUIElement? {
+    static func scanForWindows(pid: pid_t, ids: Set<CGWindowID>) -> [CGWindowID: AXUIElement] {
+        var found: [CGWindowID: AXUIElement] = [:]
         var token = Data(count: 20)  // pid, 0, "coco", element id
         withUnsafeBytes(of: pid) { token.replaceSubrange(0..<4, with: $0) }
         withUnsafeBytes(of: UInt32(0x636f636f)) { token.replaceSubrange(8..<12, with: $0) }
-        let deadline = Date().addingTimeInterval(0.3)
+        let deadline = DispatchTime.now() + 0.3
         var id: UInt64 = 0
-        while Date() < deadline {
+        while DispatchTime.now() < deadline && found.count < ids.count {
             withUnsafeBytes(of: id) { token.replaceSubrange(12..<20, with: $0) }
             id += 1
             guard let el = _AXUIElementCreateWithRemoteToken(token as CFData)?.takeRetainedValue() else { continue }
             AXUIElementSetMessagingTimeout(el, 0.1)
-            if windowID(of: el) == wid, attribute(kAXRoleAttribute, of: el) as? String == kAXWindowRole { return el }
+            if let wid = windowID(of: el), ids.contains(wid),
+               attribute(kAXRoleAttribute, of: el) as? String == kAXWindowRole {
+                found[wid] = el
+            }
         }
-        return nil
+        return found
     }
 
     static func windowList(of appAX: AXUIElement) -> [AXUIElement] {

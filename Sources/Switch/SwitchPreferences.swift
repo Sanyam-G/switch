@@ -29,8 +29,11 @@ struct Pref<Value: Sendable>: Sendable {
 }
 
 extension Pref where Value == Bool {
-    // Settings that default to off parse like bool(forKey:), as the event tap's readers do.
-    var stored: Bool { fallback ? UserDefaults.standard.read(key, default: true) : UserDefaults.standard.bool(forKey: key) }
+    // Parse launch arguments the same way as the event tap, even for settings that default to on.
+    var stored: Bool {
+        if fallback && UserDefaults.standard.object(forKey: key) == nil { return true }
+        return UserDefaults.standard.bool(forKey: key)
+    }
 }
 
 extension Pref where Value == Set<String> {
@@ -76,6 +79,10 @@ enum PrefKeys {
     static let showWindowCount = Pref(key: "switch.showWindowCount", fallback: true)
     static let showDockBadges = Pref(key: "switch.showDockBadges", fallback: true)
     static let currentDisplayOnly = Pref(key: "switch.currentDisplayOnly", fallback: false)
+    static let showFocusAge = Pref(key: "switch.showFocusAge", fallback: false)
+    static let markDialogs = Pref(key: "switch.markDialogs", fallback: false)
+    static let pickerFont = Pref(key: "switch.pickerFont", fallback: "")
+    static let followHotkey = Pref(key: "switch.followHotkey", fallback: false)
     static let typeToFilter = Pref(key: "switch.typeToFilter", fallback: true)
     static let vimNavigation = Pref(key: "switch.vimNavigation", fallback: false)
     static let homeRowSelection = Pref(key: "switch.homeRowSelection", fallback: false)
@@ -331,6 +338,18 @@ final class SwitchPreferences: ObservableObject {
         didSet { PrefKeys.currentDisplayOnly.save(currentDisplayOnly) }
     }
 
+    @Published var showFocusAge = PrefKeys.showFocusAge.stored {
+        didSet { PrefKeys.showFocusAge.save(showFocusAge) }
+    }
+    @Published var markDialogs = PrefKeys.markDialogs.stored {
+        didSet { PrefKeys.markDialogs.save(markDialogs) }
+    }
+    @Published var pickerFont = PrefKeys.pickerFont.stored {
+        didSet { PrefKeys.pickerFont.save(pickerFont) }
+    }
+    @Published var followHotkey = PrefKeys.followHotkey.stored {
+        didSet { PrefKeys.followHotkey.save(followHotkey) }
+    }
     @Published var typeToFilter: Bool {
         didSet {
             PrefKeys.typeToFilter.save(typeToFilter)

@@ -72,10 +72,25 @@ struct SwitchView: View {
         model.commitAndDismiss?()
     }
 
+    private func labelFont(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
+        if prefs.pickerFont.isEmpty { return .system(size: size, weight: weight) }
+        return .custom(prefs.pickerFont, fixedSize: size).weight(weight)
+    }
+
     @ViewBuilder
     private func windowBadge(for window: WindowInfo) -> some View {
-        if let text = window.badgeText {
-            capsuleBadge(text)
+        HStack(spacing: 4) {
+            if prefs.showFocusAge, let last = WindowMRU.lastUsed(window.id) {
+                TimelineView(.periodic(from: .now, by: 60)) { context in
+                    capsuleBadge(WindowMRU.ageLabel(since: last, now: context.date))
+                        .accessibilityLabel(Text("Last used ") + Text(last, style: .relative))
+                }
+            }
+            if let text = window.badgeText {
+                capsuleBadge(text)
+            } else if prefs.markDialogs && window.isDialog {
+                capsuleBadge("DIALOG")
+            }
         }
     }
 
@@ -284,7 +299,8 @@ struct SwitchView: View {
     }
 
     private var closeKey: String {
-        (model.stickySession || !prefs.typeToFilter) ? "⌘W" : "⇧⌘W"
+        let modifier = prefs.followHotkey && !model.stickySession ? model.actionModifier : "⌘"
+        return (model.stickySession || !prefs.typeToFilter ? "" : "⇧") + modifier + "W"
     }
 
     private func stoplights(for window: WindowInfo) -> some View {
@@ -367,8 +383,40 @@ struct SwitchView: View {
     }
 
     private var gridColumns: [GridItem] {
-        let n = PickerLayout.gridColumns(configured: prefs.gridColumns, count: model.windows.count)
+        let n = PickerLayout.gridColumns(configured: prefs.gridColumns, count: model.pickerCount)
         return Array(repeating: GridItem(.flexible(), spacing: PickerLayout.gridSpacing), count: n)
+    }
+
+    /// Reuse the thumbnails Switch already has. Hover never changes the window
+    /// chosen by the shortcut or requests another capture.
+    private func previews(for window: WindowInfo, hovered: Bool) -> [WindowInfo] {
+        guard model.mode == .applications, prefs.showThumbnails, !prefs.clickOnly else { return [] }
+        #if DEBUG
+        guard hovered || DebugSnapshot.previewID == window.id else { return [] }
+        #else
+        guard hovered else { return [] }
+        #endif
+        let group = model.windows.filter { $0.appKey == window.appKey && model.thumbnails[$0.id] != nil }
+        return group.count > 1 ? group : []
+    }
+
+    private func contactSheet(_ group: [WindowInfo]) -> some View {
+        GeometryReader { proxy in
+            let columns = Int(ceil(sqrt(Double(group.count))))
+            let rows = (group.count + columns - 1) / columns
+            let width = proxy.size.width / CGFloat(columns)
+            let height = proxy.size.height / CGFloat(rows)
+            ForEach(Array(group.enumerated()), id: \.element.id) { index, member in
+                if let image = model.thumbnails[member.id] {
+                    Image(nsImage: image).resizable().aspectRatio(contentMode: .fit)
+                        .frame(width: max(1, width - 3), height: max(1, height - 3))
+                        .position(x: (CGFloat(index % columns) + 0.5) * width,
+                                  y: (CGFloat(index / columns) + 0.5) * height)
+                        .accessibilityLabel(member.title)
+                }
+            }
+        }
+        .allowsHitTesting(false)
     }
 
     private func tile(window: WindowInfo, index: Int) -> some View {
@@ -379,7 +427,10 @@ struct SwitchView: View {
         return VStack(alignment: .leading, spacing: PickerLayout.tileTitleSpacing) {
             ZStack {
                 thumbnailWell
-                if prefs.showThumbnails, let img = model.thumbnails[window.id] {
+                let group = previews(for: window, hovered: hovered)
+                if !group.isEmpty {
+                    contactSheet(group).padding(6)
+                } else if prefs.showThumbnails, let img = model.thumbnails[window.id] {
                     Image(nsImage: img)
                         .resizable()
                         .aspectRatio(contentMode: .fit)
@@ -398,7 +449,7 @@ struct SwitchView: View {
             }
             .frame(maxWidth: .infinity)
             .frame(height: (prefs.showThumbnails ? prefs.thumbnailHeight : SwitchPreferences.compactThumbnailHeight)
-                * PickerLayout.tileScale(configured: prefs.gridColumns, count: model.windows.count))
+                * PickerLayout.tileScale(configured: prefs.gridColumns, count: model.pickerCount))
             .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
             .overlay(alignment: .topLeading) {
                 if prefs.showStoplights && !window.isWindowless {
@@ -429,15 +480,15 @@ struct SwitchView: View {
                 let titleFirst = prefs.showTitleFirst && !window.title.isEmpty
                 numberHint(index: index)
                 Text(titleFirst ? window.title : window.appName)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(labelFont(12, weight: .medium))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                 if !window.title.isEmpty {
                     Text("·")
-                        .font(.system(size: 12))
+                        .font(labelFont(12))
                         .foregroundStyle(Theme.textTertiary)
                     Text(titleFirst ? window.appName : window.title)
-                        .font(.system(size: 12))
+                        .font(labelFont(12))
                         .foregroundStyle(Theme.textSecondary)
                         .lineLimit(1)
                 }
@@ -478,12 +529,12 @@ struct SwitchView: View {
             VStack(alignment: .leading, spacing: 2) {
                 let titleFirst = prefs.showTitleFirst && !window.title.isEmpty
                 Text(titleFirst ? window.title : window.appName)
-                    .font(.system(size: 13, weight: .medium))
+                    .font(labelFont(13, weight: .medium))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                 if !window.title.isEmpty {
                     Text(titleFirst ? window.appName : window.title)
-                        .font(.system(size: 11))
+                        .font(labelFont(11))
                         .foregroundStyle(Theme.textSecondary)
                         .lineLimit(1)
                 }
@@ -506,7 +557,11 @@ struct SwitchView: View {
             }
             if prefs.showThumbnails && prefs.verticalShowPreview {
                 Group {
-                    if let img = model.thumbnails[window.id] {
+                    let group = previews(for: window, hovered: hovered)
+                    if !group.isEmpty {
+                        contactSheet(group)
+                            .frame(width: PickerLayout.listPreviewSize.width, height: PickerLayout.listPreviewSize.height)
+                    } else if let img = model.thumbnails[window.id] {
                         Image(nsImage: img)
                             .resizable()
                             .aspectRatio(contentMode: .fit)

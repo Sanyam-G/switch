@@ -28,6 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var onboardingWindow: NSWindow?
     private var focusTracker: FocusTracker?
     private var servicesStarted = false
+    private var installationMonitor: InstallationMonitor?
     private var watchdog: Timer?
     private var clickAwayMonitor: Any?
     private var pendingPresent: DispatchWorkItem?
@@ -45,6 +46,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         HotkeyManager.log.notice("Switch \(BuildInfo.versionLine, privacy: .public) launched, Accessibility \(AXIsProcessTrusted()), Screen Recording \(CGPreflightScreenCaptureAccess())")
 
         let model = SwitchModel()
+        NotificationCenter.default.publisher(for: OtherSpaceTitles.didChange)
+            .sink { [weak model] _ in model?.titlesArrived() }
+            .store(in: &cancellables)
         let window = SwitcherWindow(model: model)
         let hotkey = HotkeyManager()
 
@@ -114,6 +118,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         self.model = model
         self.hotkey = hotkey
+        installationMonitor = InstallationMonitor(bundle: Bundle.main.bundleURL, executable: Bundle.main.executableURL) {
+            HotkeyManager.log.notice("Switch was moved or replaced, releasing the keyboard and quitting")
+            hotkey.retire()
+            NSApp.terminate(nil)
+        }
         self.window = window
         self.statusBar = StatusBarController()
         self.onboardingModel = OnboardingModel()
@@ -238,6 +247,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let pid = users?.lazy.compactMap { $0["kCGSSessionSecureInputPID"] as? Int }.first
         let app = pid.flatMap { NSRunningApplication(processIdentifier: pid_t($0))?.localizedName } ?? "another app"
         return "Hotkeys paused: Secure Input is on in \(app)"
+    }
+
+    func openFromMenu() {
+        hotkey?.openFromMenu()
     }
 
     private func schedulePresent() {

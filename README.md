@@ -14,6 +14,8 @@ A keyboard-driven window switcher for macOS. ⌘-Tab shows every open window, in
 brew install --cask Sanyam-G/switch/switch
 ```
 
+Quit Switch before upgrading with Homebrew, then reopen it. If you already upgraded while it was running, quit and reopen Switch once.
+
 Or [download the latest .dmg](https://switch-dev.sanyamgarg.com).
 
 Notarized by Apple. macOS 14+, Apple silicon and Intel. Free.
@@ -55,6 +57,16 @@ Prices from each app's site in November 2026. AltTab has many more settings, so 
 - Optional Vim-style H J K L navigation, or home row keys A S D F G J K L ; to pick (either one turns off type to filter)
 - ⇧⌘W closes the selected window, ⇧⌘Q quits its app, ⇧⌘H hides it (plain ⌘W / ⌘Q / ⌘H in sticky mode or with type to filter off; ⌘H stays ⇧⌘H with Vim navigation)
 - ↵ commits, Esc cancels, ⌘, opens Settings
+
+### Optional shortcuts
+
+Set **One per app** under Settings → General → Hotkeys. It shows the last window you used in each app. Type another window’s title to find it. With thumbnails on and Click only off, hover over an app to preview its windows together.
+
+Turn on **Use the picker shortcut for window actions** in Settings → Picker to keep holding ⌥ after ⌥Tab. Press W to close, Q to quit or H to hide. Add ⇧ with Type to filter on. Vim navigation also reserves H, so add ⇧ to hide.
+
+Choose **Show windows** from the menu bar and swipe sideways over the picker to move the selection. Click a window to switch to it. Keyboard only disables gestures.
+
+Settings → Picker has optional labels for dialogs and time since last use. Choose a font for window labels in Settings → Appearance.
 
 ## Cross-Space
 

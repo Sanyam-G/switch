@@ -106,6 +106,8 @@ struct SettingsView: View {
                 section("Hotkeys") {
                     VStack(alignment: .leading, spacing: 12) {
                         hotkeyRow("All windows", rows: [("Primary", .allWindows), ("Alternate", .allWindowsAlternate)])
+                        hotkeyRow("One per app", rows: [("Shortcut", .applications)],
+                                  detail: "Show the last window you used in each app. Type to find any of its windows.")
                         hotkeyRow("Current app", rows: [("Primary", .currentApp), ("Alternate", .currentAppAlternate)])
                         hotkeyRow("Spaces", rows: [("Primary", .spaces), ("Alternate", .spacesAlternate)],
                                   detail: "Cycle Spaces. Conflicts with browser tab switching if set to ⌃Tab.")
@@ -227,6 +229,10 @@ struct SettingsView: View {
                             : "Filter windows by typing while the picker is open. When off, ⌘W, ⌘Q and ⌘H work without ⇧.",
                           $prefs.typeToFilter)
                 rowDivider
+                toggleRow("Use the picker shortcut for window actions",
+                          "Keep holding ⌥ after ⌥Tab and press W to close, Q to quit or H to hide. Add ⇧ while typing filters windows. ⌘ still works.",
+                          $prefs.followHotkey)
+                rowDivider
                 toggleRow("Vim navigation",
                           "Use H J K L to move the selection; ⇧⌘H hides. Turns off type to filter and home row keys.",
                           $prefs.vimNavigation)
@@ -263,6 +269,14 @@ struct SettingsView: View {
     private var windowsSection: some View {
         section("Windows") {
             group {
+                toggleRow("Show last used time",
+                          "Show how long ago you used a window. Switch remembers this until it quits.",
+                          $prefs.showFocusAge)
+                rowDivider
+                toggleRow("Label dialogs",
+                          "Mark dialogs and floating panels that apps identify through Accessibility.",
+                          $prefs.markDialogs)
+                rowDivider
                 toggleRow("Static order",
                           "Keep windows in the same spot every time instead of sorting by recent use.",
                           $prefs.staticOrder)
@@ -598,9 +612,29 @@ struct SettingsView: View {
         appInfo(for: bid).name.lowercased()
     }
 
+    private static let fontFamilies = NSFontManager.shared.availableFontFamilies
+        .filter { !$0.hasPrefix(".") }.sorted()
+
     private var appearanceTab: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 26) {
+                section("Window labels") {
+                    group {
+                        HStack {
+                            Text("Font")
+                            Spacer()
+                            Picker("Font", selection: $prefs.pickerFont) {
+                                Text("System").tag("")
+                                ForEach(Self.fontFamilies, id: \.self) { family in
+                                    Text(family).tag(family)
+                                }
+                            }.labelsHidden().frame(maxWidth: 240)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 11)
+                    }
+                }
+
                 section("Accent") {
                     VStack(alignment: .leading, spacing: 14) {
                         HStack(spacing: 14) {

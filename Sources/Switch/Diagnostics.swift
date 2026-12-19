@@ -121,6 +121,7 @@ enum Diagnostics {
         let hotkeyRows: [(String, String)] = [
             ("All windows", .allWindows), ("All windows, alternate", .allWindowsAlternate),
             ("Current app", .currentApp), ("Current app, alternate", .currentAppAlternate),
+            ("One per app", .applications),
             ("Spaces", .spaces), ("Spaces, alternate", .spacesAlternate),
             ("Open sticky, all windows", .allWindowsSticky), ("Open sticky, current app", .currentAppSticky),
             ("Current Space", .currentSpace), ("Current display", .currentDisplay), ("Toggle sticky", .stickyToggle)
@@ -132,6 +133,7 @@ enum Diagnostics {
             ("Sticky mode", R.onOff(prefs.stickyMode)),
             ("Activation delay", "\(Int(prefs.pickerActivationDelay)) ms"),
             ("Type to filter", R.onOff(modes.typeToFilter)),
+            ("Actions follow hotkey", R.onOff(prefs.followHotkey)),
             ("Vim keys", R.onOff(modes.vim)),
             ("Home row keys", R.onOff(modes.homeRow)),
             ("Shift steps back", R.onOff(prefs.shiftTapReverses)),

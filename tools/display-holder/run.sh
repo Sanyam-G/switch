@@ -14,6 +14,9 @@ swiftc -swift-version 5 -module-name DisplayHolderCheck \
     "$SRC/PrivateSPI.swift" \
     "$SRC/AXWindowCache.swift" \
     "$SRC/WindowMRU.swift" \
+    "$SRC/WindowInfo.swift" \
+    "$SRC/WindowLanding.swift" \
+    "$SRC/OtherSpaceTitles.swift" \
     "$SRC/WindowEnumerator.swift" \
     "$SRC/WindowFocuser.swift" \
     "$SRC/SwitchPreferences.swift" \

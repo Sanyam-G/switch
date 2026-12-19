@@ -2,34 +2,6 @@ import AppKit
 import ApplicationServices
 import CoreGraphics
 
-struct WindowInfo: Identifiable, Hashable {
-    let id: CGWindowID
-    let pid: pid_t
-    let appName: String
-    let bounds: CGRect
-    var title: String
-    var spaceID: Int?
-    var isCrossSpace: Bool = false
-    var isMinimized: Bool = false
-    var isHidden: Bool = false
-    var spaceLabel: String?
-    var isFullscreenSpace: Bool = false
-    var isWindowless: Bool = false
-    var bundleID: String?
-    var isSwitchHidden = false
-    /// Drawn by a helper for another app, like Steam's (#206). Set by the sweep, so reading it costs no LaunchServices lookup.
-    var isHosted = false
-
-    func isPinned(in pinned: Set<String>) -> Bool {
-        bundleID.map { pinned.contains($0) } ?? false
-    }
-
-    /// The id of an app's row when it has no window to list: outside the real window id range, one per process.
-    static func appRowID(_ pid: pid_t) -> CGWindowID {
-        CGWindowID(0xF0000000) | CGWindowID(UInt32(bitPattern: Int32(pid)))
-    }
-}
-
 enum WindowEnumerator {
     typealias SpaceMetadata = (labels: [Int: (label: String, isFullscreen: Bool)], order: [Int], currentSpaces: Set<Int>)
     private struct AXState {
@@ -263,9 +235,15 @@ enum WindowEnumerator {
             Perf.signposter.endInterval("Annotate", annotate, "\(marked.count) in, \(annotatedAll.count) kept")
         }
         // After annotateAndPrune on purpose: ghost detection keys on the CG title (#111).
-        let titledActive = backfillTitles(active, from: ax.titles)
+        let titledActive = backfillTitles(active, from: ax.titles, dialogs: ax.dialogs)
         let fullscreenDupes = fullscreenDuplicates(annotatedAll, axBacked: ax.axBacked)
-        let titledAll = backfillTitles(annotatedAll, from: ax.titles).filter { !fullscreenDupes.contains($0.id) }
+        let deduped = annotatedAll.filter { !fullscreenDupes.contains($0.id) }
+        var titles = ax.titles
+        if !titlesReliable {
+            let missing = deduped.filter { $0.isCrossSpace && $0.title.isEmpty && titles[$0.id] == nil }
+            titles.merge(OtherSpaceTitles.lookup(missing)) { first, _ in first }
+        }
+        let titledAll = backfillTitles(deduped, from: titles, dialogs: ax.dialogs)
         let onScreenIDs = Set(onScreen.map(\.id))
         housekeepGhostState(
             onScreen: onScreenIDs,
@@ -378,11 +356,11 @@ enum WindowEnumerator {
         return AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &role) != .invalidUIElement
     }
 
-    private static func backfillTitles(_ windows: [WindowInfo], from titles: [CGWindowID: String]) -> [WindowInfo] {
+    private static func backfillTitles(_ windows: [WindowInfo], from titles: [CGWindowID: String], dialogs: Set<CGWindowID>) -> [WindowInfo] {
         windows.map { w in
-            guard w.title.isEmpty, let title = titles[w.id] else { return w }
             var out = w
-            out.title = title
+            out.isDialog = dialogs.contains(w.id)
+            if w.title.isEmpty, let title = titles[w.id] { out.title = title }
             return out
         }
     }

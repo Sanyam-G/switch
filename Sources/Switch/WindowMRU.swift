@@ -58,6 +58,20 @@ enum WindowMRU {
         return sorted
     }
 
+    static func ageLabel(since date: Date, now: Date) -> String {
+        let minutes = Int(now.timeIntervalSince(date) / 60)
+        if minutes < 1 { return "now" }
+        if minutes < 60 { return "\(minutes)m" }
+        if minutes < 1440 { return "\(minutes / 60)h" }
+        return "\(minutes / 1440)d"
+    }
+
+    static func lastUsed(_ id: CGWindowID) -> Date? {
+        lock.lock()
+        defer { lock.unlock() }
+        return stamps[id]
+    }
+
     /// A game Switch hid keeps its place alongside visible windows (#216).
     static func quickTarget(from order: [WindowInfo], mixSpaces: Bool) -> WindowInfo? {
         guard !mixSpaces else { return order.first }

@@ -2,6 +2,13 @@ import Foundation
 
 /// Type to filter's matching and ranking. Kept out of SwitchModel so tools/bench can time it.
 enum WindowFilter {
+    /// An untitled row shows the app name until Accessibility supplies its title.
+    static func excludes(_ window: WindowInfo, matching terms: [String]) -> Bool {
+        guard !terms.isEmpty else { return false }
+        let label = (window.title.isEmpty ? window.appName : window.title).lowercased()
+        return terms.contains { label.contains($0) }
+    }
+
     /// `windows` narrowed and ranked by `filter`; all of them, in order, when the filter is empty.
     /// `normalize` is `norm` or a cached copy of it, for the app names and titles.
     static func ranked(_ windows: [WindowInfo], by filter: String, normalize: (String) -> String = WindowFilter.norm) -> [WindowInfo] {
