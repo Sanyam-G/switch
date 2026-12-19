@@ -78,5 +78,15 @@ check(hides(shield, [left, right], target(.zero, windowless: true), picker: 1), 
 check(!hides(shield, [left, right], target(.zero, windowless: true), picker: 2), "two displays: a windowless app picked on the other display leaves the game alone")
 check(!hides(shield, [left], WindowInfo(id: 2, pid: game, appName: "Game", bounds: left.bounds, title: ""), picker: 1), "picking the game's own window leaves it alone")
 
+let hiddenRow = WindowInfo(id: 3, pid: game, appName: "Game", bounds: left.bounds, title: "", isHidden: true,
+                           isWindowless: true, isSwitchHidden: true)
+let visibleRow = WindowInfo(id: 4, pid: other, appName: "Document", bounds: left.bounds, title: "")
+check(WindowMRU.quickTarget(from: [visibleRow, hiddenRow], mixSpaces: false)?.id == visibleRow.id,
+      "a more recent visible window still wins")
+check(WindowMRU.quickTarget(from: [hiddenRow, visibleRow], mixSpaces: false)?.id == hiddenRow.id,
+      "quick pick returns to a Switch-hidden app ahead of older visible windows")
+check(WindowMRU.quickTarget(from: [visibleRow, hiddenRow], mixSpaces: true)?.id == visibleRow.id,
+      "mixed-Spaces quick pick keeps the overall MRU order")
+
 print(failures == 0 ? "All checks passed." : "\(failures) failed.")
 exit(failures == 0 ? 0 : 1)

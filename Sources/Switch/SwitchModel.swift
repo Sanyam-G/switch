@@ -268,9 +268,11 @@ final class SwitchModel: ObservableObject {
         }
         // A game a pick hid to get past it, after that filter: Switch hid it, not the user (#216).
         // Excluded apps and the current display still apply, and a game with a listed window needs no row.
-        if mode == .allWindows, let row = DisplayHolder.hiddenAppRow(), !full.allPIDs.contains(row.pid),
-           !quitPIDs.contains(row.pid), row.bundleID.map(SwitchPreferences.shared.blacklist.contains) != true {
-            active.append(row)
+        if mode == .allWindows {
+            active += DisplayHolder.hiddenAppRows().filter { row in
+                !full.allPIDs.contains(row.pid) && !quitPIDs.contains(row.pid)
+                    && row.bundleID.map(SwitchPreferences.shared.blacklist.contains) != true
+            }
         }
         let exclusions = SwitchPreferences.shared.titleExclusions.map { $0.lowercased() }
         if !exclusions.isEmpty {
@@ -520,7 +522,7 @@ final class SwitchModel: ObservableObject {
             // By the sweep's whole CG list, not its listed windows: a window one sweep skips keeps its MRU place.
             var live = snap.windows.liveIDs
             // A hidden game's row has no window in the sweep; it keeps its place until the game is back or gone.
-            if let row = DisplayHolder.hiddenAppRow() { live.insert(row.id) }
+            for row in DisplayHolder.hiddenAppRows() { live.insert(row.id) }
             Task.detached(priority: .utility) {
                 AXWindowCache.purge(keeping: live)
                 WindowMRU.purge(keeping: live, since: started)
@@ -649,8 +651,7 @@ final class SwitchModel: ObservableObject {
         let byZ = list.enumerated().sorted { (zOrder[$0.element.id] ?? Int.max, $0.offset) < (zOrder[$1.element.id] ?? Int.max, $1.offset) }.map(\.element)
         let order = WindowMRU.sorted(byZ, frontmost: nil).filter { $0.id != skip }
         // Only visible windows lead; hidden, minimized and cross-Space ones share the next block, windowless apps come last.
-        let target = SwitchPreferences.shared.mruMixSpaces ? order.first
-            : order.first { !$0.isCrossSpace && !$0.isHidden && !$0.isMinimized && !$0.isWindowless } ?? order.first
+        let target = WindowMRU.quickTarget(from: order, mixSpaces: SwitchPreferences.shared.mruMixSpaces)
         return target.flatMap { t in list.firstIndex { $0.id == t.id } }
     }
 
@@ -693,7 +694,10 @@ final class SwitchModel: ObservableObject {
         if list.indices.contains(selected) {
             // A game holding the display would keep the target underneath it (#216).
             DisplayHolder.hideFrontmost(before: list[selected]) { panelScreen()?.displayID?.uint32Value }
-            if !DisplayHolder.bringBack(list[selected]) {
+            if list[selected].isSwitchHidden {
+                WindowFocuser.cancelPendingFocusCallbacks()
+                DisplayHolder.bringBack(list[selected])
+            } else {
                 WindowFocuser.focus(list[selected], bringHere: mode != .spaces)
             }
             // Warm the cache once the Space transition settles so an immediate

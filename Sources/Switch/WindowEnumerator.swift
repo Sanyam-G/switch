@@ -16,6 +16,7 @@ struct WindowInfo: Identifiable, Hashable {
     var isFullscreenSpace: Bool = false
     var isWindowless: Bool = false
     var bundleID: String?
+    var isSwitchHidden = false
     /// Drawn by a helper for another app, like Steam's (#206). Set by the sweep, so reading it costs no LaunchServices lookup.
     var isHosted = false
 

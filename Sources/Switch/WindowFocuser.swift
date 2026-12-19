@@ -7,6 +7,11 @@ enum WindowFocuser {
     /// Bumped by every pick and by the picker opening: a landing check from an earlier pick must not
     /// switch Space or activate anything under an open picker. Main thread only.
     private static var landingGen = 0
+    /// Invalidates delayed focus work when a special app-return path takes ownership.
+    static func cancelPendingFocusCallbacks() {
+        focusGen &+= 1
+        landingGen &+= 1
+    }
     /// Which path a focus took and whether it raised, plus one line per cross-Space landing check (#217).
     /// Never the window's title or app.
     static let log = Logger(subsystem: "com.sanyamgarg.switch", category: "focus")

@@ -58,6 +58,13 @@ enum WindowMRU {
         return sorted
     }
 
+    /// A game Switch hid keeps its place alongside visible windows (#216).
+    static func quickTarget(from order: [WindowInfo], mixSpaces: Bool) -> WindowInfo? {
+        guard !mixSpaces else { return order.first }
+        return order.first { $0.isSwitchHidden || (!$0.isCrossSpace && !$0.isHidden && !$0.isMinimized && !$0.isWindowless) }
+            ?? order.first
+    }
+
     static func mostRecent(in windows: [WindowInfo]) -> WindowInfo? {
         lock.lock()
         let snapshot = stamps
