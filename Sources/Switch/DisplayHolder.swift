@@ -28,10 +28,39 @@ enum DisplayHolder {
         let interval = Perf.begin("Display holder")
         defer { Perf.end("Display holder", interval) }
         guard let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] else { return }
-        if shouldHide(front: front.processIdentifier, regular: true, target: target, own: own,
-                      windows: windows, displays: activeDisplays(), pickerDisplay: pickerDisplay()) {
-            front.hide()
+        let displays = activeDisplays()
+        guard shouldHide(front: front.processIdentifier, regular: true, target: target, own: own,
+                         windows: windows, displays: displays, pickerDisplay: pickerDisplay()) else { return }
+        let landing = landingDisplay(of: target, in: displays, pickerDisplay: pickerDisplay())
+        guard front.hide() else { return }
+        hidden[front.processIdentifier] = HiddenApp(app: front, display: displays.first { $0.id == landing }?.bounds ?? .zero)
+        // The pick stamps its target next, leaving the game one quick ⌘Tab away.
+        WindowMRU.touch(WindowInfo.appRowID(front.processIdentifier))
+    }
+
+    /// Keep the running app itself so a reused process id cannot bring back a different app.
+    private struct HiddenApp {
+        let app: NSRunningApplication
+        let display: CGRect
+    }
+    private static var hidden: [pid_t: HiddenApp] = [:]
+
+    static func hiddenAppRows() -> [WindowInfo] {
+        hidden = hidden.filter { !$0.value.app.isTerminated && $0.value.app.isHidden }
+        return hidden.map { pid, entry in
+            WindowInfo(id: WindowInfo.appRowID(pid), pid: pid, appName: entry.app.localizedName ?? "",
+                       bounds: entry.display, title: "", isHidden: true, isWindowless: true,
+                       bundleID: entry.app.bundleIdentifier, isSwitchHidden: true)
         }
+    }
+
+    /// Never reopen a game's bundle, even if it quit while the picker was open.
+    static func bringBack(_ row: WindowInfo) {
+        guard let app = hidden.removeValue(forKey: row.pid)?.app, !app.isTerminated else { return }
+        app.unhide()
+        if NSApp.isActive { NSApp.yieldActivation(to: app) }
+        app.activate(options: [])
+        WindowMRU.touch(row.id)
     }
 
     /// The whole rule: a candidate app holds the display the switch lands on.
