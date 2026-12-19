@@ -16,6 +16,7 @@ enum DebugSnapshot {
 
     /// Set while shooting: the picker leaves out its material, which offscreen draws as flat grey, for a stand-in.
     static var isRendering = false
+    static var previewID: CGWindowID?
 
     static func runIfRequested() {
         let args = ProcessInfo.processInfo.arguments
@@ -29,7 +30,7 @@ enum DebugSnapshot {
         for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
             let ap = NSAppearance(named: appearance)!
             write(renderPicker(appearance: ap), to: dir.appendingPathComponent("\(tag)-picker-\(name).png"))
-            for tab in busyWallpaper ? [] : [SettingsTab.general, .appearance] {
+            for tab in busyWallpaper ? [] : [SettingsTab.general, .picker, .appearance] {
                 // cacheDisplay draws views only; the window's own background goes under them by hand.
                 let settings = SettingsView(initialTab: tab).background(Color(nsColor: .windowBackgroundColor))
                 write(render(settings, size: CGSize(width: 560, height: 640), appearance: ap),
@@ -44,7 +45,20 @@ enum DebugSnapshot {
     private static func renderPicker(appearance: NSAppearance) -> NSImage? {
         let model = SwitchModel()
         let prefs = SwitchPreferences.shared
-        let windows = sampleWindows()
+        var windows = sampleWindows()
+        if prefs.markDialogs, !windows.isEmpty { windows[0].isDialog = true }
+        if prefs.showFocusAge, windows.count > 1 {
+            WindowMRU.touch(windows[1].id, at: Date().addingTimeInterval(-300))
+        }
+        if ProcessInfo.processInfo.arguments.contains("-SwitchSnapshotGroup"), windows.count > 1 {
+            let app = windows[1]
+            model.mode = .applications
+            previewID = app.id
+            for index in 1...3 {
+                windows.append(WindowInfo(id: app.id + UInt32(index * 17), pid: app.pid, appName: app.appName,
+                                          bounds: app.bounds, title: "Document \(index)", bundleID: app.bundleID))
+            }
+        }
         model.windows = windows
         for w in windows { model.thumbnails[w.id] = sampleThumbnail(seed: Int(w.id)) }
         model.selected = 1
@@ -54,7 +68,7 @@ enum DebugSnapshot {
         if isList {
             let preview = prefs.showThumbnails && prefs.verticalShowPreview
             let row = PickerLayout.listRowHeight(preview: preview, icon: prefs.appIconSize)
-            let rows = CGFloat(windows.count)
+            let rows = CGFloat(model.pickerCount)
             size = CGSize(width: 620,
                           height: (model.showsHeader ? PickerLayout.headerHeight : 0)
                               + PickerLayout.listTopPadding(showHeader: model.showsHeader)

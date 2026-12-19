@@ -34,7 +34,7 @@ final class SwitcherWindow: NSPanel {
         contentView = host
         // The count changes under an open picker: the fresh sweep lands, ⌘W closes a row (#134).
         // The header comes and goes with the filter in a header-less list. Settings can change under a sticky picker.
-        resizeSink = model.$windows.map(\.count).removeDuplicates().map { _ in }
+        resizeSink = model.$windows.map { _ in }
             .merge(with: model.$filterText.map(\.isEmpty).removeDuplicates().map { _ in },
                    SwitchPreferences.shared.objectWillChange.map { _ in })
             .receive(on: DispatchQueue.main)
@@ -81,7 +81,18 @@ final class SwitcherWindow: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 
+    private var swipe = PickerSwipe()
+
     override func sendEvent(_ event: NSEvent) {
+        if event.type == .scrollWheel, event.hasPreciseScrollingDeltas, model.visible,
+           !SwitchPreferences.shared.disableMouse, !event.phase.isEmpty || !event.momentumPhase.isEmpty {
+            let x = event.scrollingDeltaX, y = event.scrollingDeltaY
+            let steps = swipe.steps(x: -x, y: y, began: event.phase.contains(.began),
+                                    ended: !event.phase.intersection([.ended, .cancelled]).isEmpty,
+                                    momentum: !event.momentumPhase.isEmpty)
+            for _ in 0..<abs(steps) { model.advance(reverse: steps < 0, clamp: true) }
+            if abs(x) > abs(y) { return }
+        }
         if event.type == .otherMouseUp, event.buttonNumber == 2, model.visible,
            model.mode != .spaces,
            !UserDefaults.standard.bool(forKey: SwitchPreferences.disableMouseKey),
@@ -96,7 +107,7 @@ final class SwitcherWindow: NSPanel {
     private func layout(on screen: NSScreen?) {
         let fitted = SwitcherPanelSize.current(
             mode: model.mode,
-            itemCount: model.windows.count,
+            itemCount: model.pickerCount,
             showHeader: model.showsHeader,
             screen: screen
         )
@@ -138,6 +149,7 @@ final class SwitcherWindow: NSPanel {
     }
 
     func dismiss() {
+        swipe = PickerSwipe()
         orderOut(nil)
         outline.hide()
     }

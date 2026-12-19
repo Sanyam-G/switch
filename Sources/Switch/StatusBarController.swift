@@ -43,6 +43,12 @@ final class StatusBarController {
 
         menu.addItem(.separator())
 
+        let picker = NSMenuItem(title: "Show windows", action: #selector(showPicker), keyEquivalent: "")
+        picker.target = self
+        picker.toolTip = "Swipe sideways over the picker to move, then click a window."
+        menu.addItem(picker)
+        menu.addItem(.separator())
+
         let about = NSMenuItem(title: "About Switch", action: #selector(openAbout), keyEquivalent: "")
         about.target = self
         menu.addItem(about)
@@ -85,6 +91,10 @@ final class StatusBarController {
         guard text != warning else { return }
         warning = text
         configure(item)
+    }
+
+    @objc private func showPicker() {
+        DispatchQueue.main.async { AppDelegate.shared?.openFromMenu() }
     }
 
     @objc private func openSettings() { UtilityWindow.settings.show() }

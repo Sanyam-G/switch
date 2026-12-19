@@ -66,6 +66,17 @@ enum ArmCheck {
         return pingAge >= 2
     }
 
+    /// When macOS immediately disables a tap again, leave the retry to the watchdog (#222).
+    struct TapRecovery {
+        private var lastAttempt: TimeInterval?
+
+        mutating func shouldEnable(at now: TimeInterval) -> Bool {
+            if let lastAttempt, now - lastAttempt < 1 { return false }
+            lastAttempt = now
+            return true
+        }
+    }
+
     struct TapCounts: Equatable {
         var untrusted = 0
         var retries = 0

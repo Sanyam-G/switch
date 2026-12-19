@@ -42,12 +42,22 @@ struct HotkeyBinding: Codable, Equatable {
         other.matchesTrigger(keyCode: CGKeyCode(keyCode), flags: cgFlags)
     }
 
-    var displayString: String {
+    func matchesAction(flags: CGEventFlags, followHotkey: Bool, sticky: Bool, filtering: Bool) -> Bool {
+        let held = flags.intersection(.primaryModifiers)
+        let trigger = cgFlags.intersection(.primaryModifiers)
+        let command = held.contains(.maskCommand) && held.subtracting(trigger.union(.maskCommand)).isEmpty
+        let follows = followHotkey && !trigger.isEmpty && held == trigger
+        // Sticky sessions can type after releasing the hotkey. Otherwise protect W, Q and H.
+        return (command || follows) && (sticky || !filtering || flags.contains(.maskShift))
+    }
+
+    var displayString: String { modifierString + KeyName.string(for: keyCode) }
+
+    var modifierString: String {
         var s = ""
         if cgFlags.contains(.maskControl) { s += "⌃" }
         if cgFlags.contains(.maskAlternate) { s += "⌥" }
         if cgFlags.contains(.maskCommand) { s += "⌘" }
-        s += KeyName.string(for: keyCode)
         return s
     }
 }
@@ -57,6 +67,7 @@ final class HotkeyConfig {
     enum Slot: String, CaseIterable {
         case allWindows = "switch.hotkey.allWindows"
         case allWindowsAlternate = "switch.hotkey.allWindows.alternate"
+        case applications = "switch.hotkey.applications"
         case currentApp = "switch.hotkey.currentApp"
         case currentAppAlternate = "switch.hotkey.currentApp.alternate"
         case spaces = "switch.hotkey.spaces"

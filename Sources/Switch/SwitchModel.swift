@@ -6,6 +6,7 @@ import SwiftUI
 final class SwitchModel: ObservableObject {
     @Published var windows: [WindowInfo] = [] { didSet { refilter() } }
     @Published var selected: Int = 0 { didSet { announceSelection() } }
+    private(set) var actionModifier = "⌘"
     @Published var mode: HotkeyManager.Mode = .allWindows
     @Published var visible: Bool = false { didSet { if visible && !oldValue { announcedID = nil; announceSelection() } } }
     @Published var thumbnails: [CGWindowID: NSImage] = [:]
@@ -91,6 +92,8 @@ final class SwitchModel: ObservableObject {
         if Perf.on { Perf.signposter.emitEvent("First thumbnail", "\(ms) ms after arm") }
     }
 
+    private(set) var pickerCount = 0
+
     private func refilter() {
         let interval = Perf.begin("Refilter")
         defer {
@@ -98,11 +101,18 @@ final class SwitchModel: ObservableObject {
                 Perf.signposter.endInterval("Refilter", interval, "\(self.windows.count) windows, filter \(self.filterText.count) characters, \(self.filteredWindows.count) shown")
             }
         }
-        filteredWindows = WindowFilter.ranked(windows, by: filterText) { s in
+        let ranked = WindowFilter.ranked(windows, by: filterText) { s in
             if let hit = normCache[s] { return hit }
             let n = WindowFilter.norm(s)
             normCache[s] = n
             return n
+        }
+        if mode == .applications {
+            filteredWindows = WindowInfo.representatives(ranked, searching: !filterText.isEmpty)
+            pickerCount = filterText.isEmpty ? filteredWindows.count : Set(windows.map(\.appKey)).count
+        } else {
+            filteredWindows = ranked
+            pickerCount = windows.count
         }
     }
 
@@ -136,6 +146,7 @@ final class SwitchModel: ObservableObject {
         armGeneration &+= 1
         let gen = armGeneration
         WindowFocuser.cancelLanding()
+        actionModifier = style.modifierString
         self.mode = style.mode
         stickySession = style.sticky
         currentSpaceOnly = style.currentSpaceOnly
@@ -208,6 +219,11 @@ final class SwitchModel: ObservableObject {
                 ?? front.flatMap { p in WindowMRU.mostRecent(in: snapshot.windows.allWindows.filter { $0.pid == p }) }?.id
                 // Unstamped front-app windows, hosted ones too for Steam's helper (#206); a windowless front app leaves it nil.
                 ?? snapshot.windows.activeSpace.first { front == nil || $0.pid == front || ($0.isHosted && $0.bundleID == armFrontmostBundleID) }?.id
+            if mode == .applications {
+                armFrontWindowID = filteredWindows.first {
+                    $0.pid == front || (armFrontmostBundleID != nil && $0.bundleID == armFrontmostBundleID)
+                }?.id
+            }
             if mode == .spaces {
                 let reps = filteredWindows
                 if let current = reps.firstIndex(where: { !$0.isCrossSpace }), reps.count > 1 {
@@ -257,7 +273,7 @@ final class SwitchModel: ObservableObject {
     // when any one is raised, which is the wrong signal for a window switcher.
     private func buildWindowList(from full: WindowEnumerator.FullSnapshot) -> [WindowInfo] {
         var active = full.activeSpace
-        var cross = full.crossSpace
+        var cross = OtherSpaceTitles.fillMissing(full.crossSpace)
         func drop(where rejected: (WindowInfo) -> Bool) {
             active.removeAll(where: rejected)
             cross.removeAll(where: rejected)
@@ -268,21 +284,14 @@ final class SwitchModel: ObservableObject {
         }
         // A game a pick hid to get past it, after that filter: Switch hid it, not the user (#216).
         // Excluded apps and the current display still apply, and a game with a listed window needs no row.
-        if mode == .allWindows {
+        if mode == .allWindows || mode == .applications {
             active += DisplayHolder.hiddenAppRows().filter { row in
                 !full.allPIDs.contains(row.pid) && !quitPIDs.contains(row.pid)
                     && row.bundleID.map(SwitchPreferences.shared.blacklist.contains) != true
             }
         }
         let exclusions = SwitchPreferences.shared.titleExclusions.map { $0.lowercased() }
-        if !exclusions.isEmpty {
-            // Untitled windows match the app name the row shows: off-Space windows AX doesn't list (#210).
-            // Titled windows match the title only, so existing entries never hide a whole app.
-            drop { w in
-                let t = w.title.lowercased(), a = w.appName.lowercased()
-                return exclusions.contains { t.isEmpty ? a.contains($0) : t.contains($0) }
-            }
-        }
+        drop { WindowFilter.excludes($0, matching: exclusions) }
         if mode == .currentApp, let f = armFrontmostPID {
             // Hosted windows by bundle: Steam's belong to its helper's pid (#206). Other copies of the app stay out.
             drop { $0.pid != f && !($0.isHosted && $0.bundleID == armFrontmostBundleID) }
@@ -325,7 +334,7 @@ final class SwitchModel: ObservableObject {
             ws = WindowMRU.sorted(active, frontmost: activeFront) + WindowMRU.sorted(cross, frontmost: nil)
         }
         var final = ws
-        if SwitchPreferences.shared.includeWindowlessApps && mode == .allWindows {
+        if SwitchPreferences.shared.includeWindowlessApps && (mode == .allWindows || mode == .applications) {
             // Plus a hidden game's row from above, so it isn't listed twice.
             let switchablePIDs = full.allPIDs.union(ws.filter(\.isWindowless).map(\.pid))
             // Steam's windows are listed under its helper's pid (#206). Only such hosted
@@ -367,6 +376,24 @@ final class SwitchModel: ObservableObject {
         return final
     }
 
+    func titlesArrived() {
+        guard visible else { return }
+        var next = OtherSpaceTitles.fillMissing(windows)
+        guard next != windows else { return }
+        let id = selectedWindow?.id
+        if mode != .spaces {
+            let exclusions = SwitchPreferences.shared.titleExclusions.map { $0.lowercased() }
+            next.removeAll { WindowFilter.excludes($0, matching: exclusions) }
+            // Never commit a neighbouring window just because the selected title arrived late.
+            if let id, !next.contains(where: { $0.id == id }) {
+                cancelAndDismiss?()
+                return
+            }
+        }
+        windows = next
+        selected = filteredWindows.firstIndex { $0.id == id } ?? 0
+    }
+
     func closeSelected() { selectedWindow.map(close) }
 
     // Only this window, never a sibling. If no AX element resolves (cross-Space
@@ -388,7 +415,10 @@ final class SwitchModel: ObservableObject {
         let wasSelected = selectedWindow?.id == target.id
         let thumbnail = thumbnails[target.id]
         let gen = armGeneration
-        removeFromPicker { $0.id == target.id }
+        // Keep the last match until the sweep confirms the close. A Save sheet can refuse it.
+        if filteredWindows.count != 1 || !wasSelected {
+            removeFromPicker { $0.id == target.id }
+        }
         let selectedAfterClose = selectedWindow?.id
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
             // The refresh's completion sees a sweep that started after this request.
@@ -579,7 +609,7 @@ final class SwitchModel: ObservableObject {
         guard !list.isEmpty else { return }
         let n = list.count
         let cols = (SwitchPreferences.shared.verticalList || mode == .spaces) ? 1
-            : PickerLayout.gridColumns(configured: SwitchPreferences.shared.gridColumns, count: windows.count)
+            : PickerLayout.gridColumns(configured: SwitchPreferences.shared.gridColumns, count: pickerCount)
         switch direction {
         case .left:  selected = (selected - 1 + n) % n
         case .right: selected = (selected + 1) % n

@@ -5,7 +5,7 @@ import CoreGraphics
 import os
 
 final class HotkeyManager {
-    enum Mode { case allWindows, currentApp, spaces }
+    enum Mode { case allWindows, applications, currentApp, spaces }
     enum Direction { case left, right, up, down, first, last }
 
     /// How a binding arms the picker: base mode plus per-binding overrides (#131, #130).
@@ -16,11 +16,14 @@ final class HotkeyManager {
         var currentDisplayOnly = false
         /// Shift held at arm: start from the least-recent window, like native ⌘⇧Tab (#144).
         var reverse = false
+        var modifierString = "⌘"
+        var fromMenu = false
     }
 
     private static let armSlots: [(slot: HotkeyConfig.Slot, style: ArmStyle)] = [
         (.allWindows, ArmStyle(mode: .allWindows)),
         (.allWindowsAlternate, ArmStyle(mode: .allWindows)),
+        (.applications, ArmStyle(mode: .applications)),
         (.spaces, ArmStyle(mode: .spaces)),
         (.spacesAlternate, ArmStyle(mode: .spaces)),
         (.currentApp, ArmStyle(mode: .currentApp)),
@@ -89,6 +92,8 @@ final class HotkeyManager {
 
     private static let stickyQuickTapMS: Double = 200
     private static let shiftRepeatExtraDelay: TimeInterval = 0.25
+    private var retired = false
+    private var recovery = ArmCheck.TapRecovery()
     private var healthTimer: Timer?
     private var tapPingPending = false
     private var tapMissingChecks = 0
@@ -190,6 +195,17 @@ final class HotkeyManager {
         source = nil
         stateLock.unlock()
         if let oldTap { killTap(oldTap) }
+    }
+
+    /// A queued reload or timeout must never resurrect this process's tap after an upgrade.
+    func retire() {
+        healthTimer?.invalidate()
+        stateLock.lock()
+        retired = true
+        clearArmedLocked()
+        stateLock.unlock()
+        dropTap()
+        onCancel?()
     }
 
     /// Main thread, every second. ArmCheck.syncTap decides; this carries it out.
@@ -365,6 +381,10 @@ final class HotkeyManager {
     }
 
     private func installTap() {
+        stateLock.lock()
+        let stopped = retired
+        stateLock.unlock()
+        guard !stopped else { return }
         // A reload can land after Accessibility was turned off. No tap means keys pass through.
         guard AXIsProcessTrusted() else { return }
         let mask = (1 << CGEventType.keyDown.rawValue) | (1 << CGEventType.flagsChanged.rawValue)
@@ -390,7 +410,7 @@ final class HotkeyManager {
         let src = CFMachPortCreateRunLoopSource(nil, tap, 0)
         // A thread restartTapThread abandoned mid-install must not publish a second live tap.
         stateLock.lock()
-        let owner = tapRunLoop === CFRunLoopGetCurrent()
+        let owner = !retired && tapRunLoop === CFRunLoopGetCurrent()
         if owner {
             self.tap = tap
             self.source = src
@@ -411,16 +431,23 @@ final class HotkeyManager {
             Self.log.error("macOS disabled the event tap by \(type == .tapDisabledByTimeout ? "timeout" : "user input", privacy: .public)")
             Diagnostics.count(type == .tapDisabledByTimeout ? .tapDisabledByTimeout : .tapDisabledByUserInput)
             stateLock.lock()
+            let retry = !retired && recovery.shouldEnable(at: ProcessInfo.processInfo.systemUptime)
             let tap = self.tap
+            let cancel = !retry && armedBinding != nil
+            if cancel { clearArmedLocked() }
             stateLock.unlock()
-            if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
+            guard retry, let tap else {
+                if cancel { onMain { $0.onCancel?() } }
+                return Unmanaged.passUnretained(event)
+            }
+            CGEvent.tapEnable(tap: tap, enable: true)
             // A release while the tap was off never reached us (#211).
             recoverIfReleaseWasMissed()
             return Unmanaged.passUnretained(event)
         }
 
         stateLock.lock()
-        let isSuspended = suspended
+        let isSuspended = suspended || retired
         stateLock.unlock()
         if isSuspended { return Unmanaged.passUnretained(event) }
 
@@ -527,9 +554,8 @@ final class HotkeyManager {
                 let key = layoutChar(from: event)
                 let (homeRow, vimNavigation, typeToFilter) = SwitchPreferences.storedInputModes()
                 // ⌃⌘Q (Lock Screen) isn't ⌘Q: no primary modifiers beyond ⌘ and the binding's own.
-                let extraModifiers = flags.intersection(.primaryModifiers)
-                    .subtracting(activeBinding.cgFlags.union(.maskCommand))
-                let actionModifierMatches = cmd && extraModifiers.isEmpty && (sticky || !typeToFilter || shift)
+                let actionModifierMatches = activeBinding.matchesAction(
+                    flags: flags, followHotkey: PrefKeys.followHotkey.stored, sticky: sticky, filtering: typeToFilter)
                 if kc == Self.kcEscape {
                     clearArmed()
                     onMain { $0.onCancel?() }
@@ -545,16 +571,21 @@ final class HotkeyManager {
                     return nil
                 }
                 if actionModifierMatches && key == "w" {
-                    onMain { $0.onCloseSelected?() }
+                    if !isRepeat { onMain { $0.onCloseSelected?() } }
                     return nil
                 }
+                if key == "q" && flags.intersection(.primaryModifiers) == [.maskControl, .maskCommand] && !shift {
+                    clearArmed()
+                    onMain { $0.onCancel?() }
+                    return Unmanaged.passUnretained(event)
+                }
                 if actionModifierMatches && key == "q" {
-                    onMain { $0.onQuitSelected?() }
+                    if !isRepeat { onMain { $0.onQuitSelected?() } }
                     return nil
                 }
                 // Vim's H moves left, so ⌘H needs Shift there (#171 left H out of home row keys for the same reason).
                 if actionModifierMatches && key == "h" && (!vimNavigation || shift) {
-                    onMain { $0.onHideSelected?() }
+                    if !isRepeat { onMain { $0.onHideSelected?() } }
                     return nil
                 }
                 if key == "," && (cmd || activeBinding.modifiersHeld(flags)) {
@@ -649,10 +680,18 @@ final class HotkeyManager {
         DispatchQueue.main.async { [weak self] in self.map(f) }
     }
 
+    func openFromMenu() {
+        guard tapIsLive, !isArmed else { NSSound.beep(); return }
+        let binding = HotkeyConfig.shared[.allWindows] ?? .defaultAllWindows
+        armOrAdvance(ArmStyle(mode: .allWindows, sticky: true, fromMenu: true), binding: binding,
+                     shift: false, isRepeat: false, untracked: false)
+    }
+
     private func armOrAdvance(_ style: ArmStyle, binding: HotkeyBinding, shift: Bool, isRepeat: Bool, untracked: Bool) {
         var effective = style
         effective.sticky = style.sticky || UserDefaults.standard.bool(forKey: SwitchPreferences.stickyModeKey)
         effective.reverse = shift
+        effective.modifierString = binding.modifierString
         stateLock.lock()
         let isFirst = armedBinding == nil
         if isFirst {
@@ -662,7 +701,7 @@ final class HotkeyManager {
             armedAt = Date()
             keysWhileArmed = 0
             armedUntracked = untracked
-            advanced = false
+            advanced = style.fromMenu
         } else {
             advanced = true
         }

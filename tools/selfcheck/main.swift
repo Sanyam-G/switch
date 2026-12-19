@@ -1,3 +1,4 @@
+import CoreGraphics
 // Runs ArmCheck's decisions through the cases #211 and #198 depend on. Built by tools/selfcheck/run.sh.
 import Foundation
 
@@ -75,6 +76,12 @@ check("a ping out 1.9 s is not a stall", ArmCheck.mainStalled(pingAge: 1.9, trig
 check("a ping out 2 s is a stall", ArmCheck.mainStalled(pingAge: 2, trigger: false), true)
 check("the hotkey's own key stays with the picker", ArmCheck.mainStalled(pingAge: 30, trigger: true), false)
 
+var recovery = ArmCheck.TapRecovery()
+check("one immediate tap retry", recovery.shouldEnable(at: 0), true)
+check("rapid disable leaves recovery to watchdog", recovery.shouldEnable(at: 0.001), false)
+check("no retry loop during first second", recovery.shouldEnable(at: 0.999), false)
+check("later timeout can recover", recovery.shouldEnable(at: 1), true)
+
 // Tap repair, every second.
 func sync(_ c: inout ArmCheck.TapCounts, active: Bool = true, trusted: Bool = true, live: Bool = true) -> String {
     let (step, back) = ArmCheck.syncTap(&c, sessionActive: active, trusted: trusted, tapLive: live)
@@ -100,5 +107,86 @@ check("background session does nothing while off", sync(&c, active: false, trust
 check("background session leaves counts alone", c, ArmCheck.TapCounts())
 check("background session never reinstalls", sync(&c, active: false, live: false), "none")
 
+
+// #222. Use a throwaway directory, never the running app or its real event tap.
+func checkInstallationMonitor() throws {
+    let fm = FileManager.default
+    let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? fm.removeItem(at: root) }
+    for moveBundle in [true, false] {
+        let app = root.appendingPathComponent(UUID().uuidString + ".app")
+        try fm.createDirectory(at: app, withIntermediateDirectories: true)
+        let binary = app.appendingPathComponent("Switch")
+        try Data().write(to: binary)
+        let removed = DispatchSemaphore(value: 0)
+        let monitor = InstallationMonitor(bundle: app, executable: binary, queue: DispatchQueue(label: "test")) {
+            removed.signal()
+        }
+        try withExtendedLifetime(monitor) {
+            try Data().write(to: app.appendingPathComponent("unrelated"))
+            precondition(removed.wait(timeout: .now() + 0.05) == .timedOut)
+            if moveBundle {
+                try fm.moveItem(at: app, to: root.appendingPathComponent("old.app"))
+            } else {
+                try Data([1]).write(to: binary, options: .atomic)
+            }
+            precondition(removed.wait(timeout: .now() + 3) == .success)
+        }
+    }
+}
+let appWindows = (1...10).map { id -> WindowInfo in
+    let app = id <= 5 ? "Chrome" : id <= 8 ? "Finder" : "Code"
+    return WindowInfo(id: UInt32(id), pid: Int32(id), appName: app, bounds: .zero,
+                      title: id == 2 ? "budget" : "", bundleID: app)
+}
+check("unnamed row matches app", WindowFilter.excludes(appWindows[0], matching: ["chrome"]), true)
+check("recovered title replaces app name", WindowFilter.excludes(appWindows[1], matching: ["chrome"]), false)
+check("recovered title excluded before display", WindowFilter.excludes(appWindows[1], matching: ["budg"]), true)
+WindowMRU.touch(5)
+WindowMRU.touch(7)
+check("10 windows, 3 apps, most recent per app", WindowInfo.representatives(appWindows, searching: false).map(\.id), [5,7,9])
+let search = WindowFilter.ranked(appWindows, by: "budget")
+check("search finds a different window of the same app", WindowInfo.representatives(search, searching: true).map(\.id), [2])
+var anonymous = Array(appWindows.prefix(2))
+for index in anonymous.indices { anonymous[index].bundleID = nil }
+check("separate processes without bundle IDs", WindowInfo.representatives(anonymous, searching: false).count, 2)
+check("new slot doesn't take a shortcut", HotkeyConfig.Slot.applications.seededDefault, nil)
+
+let option = HotkeyBinding(keyCode: 48, modifiersRaw: CGEventFlags.maskAlternate.rawValue)
+check("default Option is unchanged", option.matchesAction(flags: .maskAlternate, followHotkey: false, sticky: false, filtering: false), false)
+check("Option acts when enabled", option.matchesAction(flags: .maskAlternate, followHotkey: true, sticky: false, filtering: false), true)
+check("typing q still filters", option.matchesAction(flags: .maskAlternate, followHotkey: true, sticky: false, filtering: true), false)
+check("Shift Option acts during filtering", option.matchesAction(flags: [.maskAlternate,.maskShift], followHotkey: true, sticky: false, filtering: true), true)
+check("sticky release allows typing", option.matchesAction(flags: [], followHotkey: true, sticky: true, filtering: true), false)
+check("sticky Command still works", option.matchesAction(flags: .maskCommand, followHotkey: true, sticky: true, filtering: true), true)
+check("Lock Screen never quits", option.matchesAction(flags: [.maskControl,.maskCommand], followHotkey: true, sticky: true, filtering: false), false)
+
+var swipe = PickerSwipe()
+check("ignore small movement", swipe.steps(x: 38, y: 1, began: true, ended: false, momentum: false), 0)
+check("one step", swipe.steps(x: 22, y: 0, began: false, ended: false, momentum: false), 1)
+check("ignore momentum", swipe.steps(x: 145, y: 0, began: false, ended: false, momentum: true), 0)
+check("vertical scrolling stays with the list", swipe.steps(x: 62, y: 90, began: true, ended: false, momentum: false), 0)
+check("change direction", swipe.steps(x: -110, y: 0, began: true, ended: false, momentum: false), -2)
+let instant = Date()
+for (seconds, label) in [(-1, "now"), (59, "now"), (60, "1m"), (3599, "59m"), (3600, "1h"), (86400, "1d")] {
+    check("age at \(seconds)s", WindowMRU.ageLabel(since: instant, now: instant.addingTimeInterval(Double(seconds))), label)
+}
+// The production extension contains the landing decisions. No focus or event tap is needed here.
+enum WindowFocuser {}
+func landing(spaces: [Int] = [3], front: pid_t = 3, focus: CGWindowID? = 27) -> WindowFocuser.Landing {
+    .init(windowID: 27, pid: 3, windowSpaces: spaces, currentSpaces: [1,3], frontPID: front, focusedID: focus)
+}
+check("correct window on second display", landing().landed, true)
+check("focus alone isn't a Space transition", landing(spaces: [2]).landed, false)
+check("wrong sibling", landing(focus: 28).landed, false)
+check("unknown focused window", landing(focus: nil).landed, true)
+check("minimized while switching", landing(spaces: []).unplaced, true)
+check("don't steal focus back", landing(front: 4).movedOn(frontAtPick: 2, selfPID: 1), true)
+check("no second Window menu click", WindowFocuser.LandingStep.plan(skyLight: false, windowMenuTried: true), [.reactivate])
+check("don't hide our target", DisplayHolder.isCandidate(front: 3, regular: true, target: 3, own: 1), false)
+check("ignore overlays", DisplayHolder.isCandidate(front: 3, regular: false, target: 4, own: 1), false)
+check("game row doesn't collide with another process", WindowInfo.appRowID(3) == WindowInfo.appRowID(4), false)
+try checkInstallationMonitor()
+print("Installation replacement checks passed")
 print("\(count - failures) of \(count) checks passed")
 exit(failures == 0 ? 0 : 1)
