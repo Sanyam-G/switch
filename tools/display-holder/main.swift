@@ -1,4 +1,4 @@
-// Checks for DisplayHolder (#216). Built by tools/display-holder/run.sh from the app's own sources.
+// Window owner and display holder checks. Built by tools/display-holder/run.sh from the app's own sources.
 import AppKit
 
 var failures = 0
@@ -6,6 +6,14 @@ func check(_ ok: Bool, _ name: String) {
     print(ok ? "ok    \(name)" : "FAIL  \(name)")
     if !ok { failures += 1 }
 }
+
+// A Dock app can have the same name as a background helper (#227).
+for name in ["Hermes Agent", "Print Service", "Browser Extension", "Renderer", "Setup Helper"] {
+    check(WindowEnumerator.listsWindows(of: name, policy: .regular, included: []), "list the regular app \(name)")
+}
+check(!WindowEnumerator.listsWindows(of: "Hermes Agent", policy: .accessory, included: []), "skip accessory apps by default")
+check(WindowEnumerator.listsWindows(of: "Hermes Agent", policy: .accessory, included: ["hermes"]), "honour Always include apps")
+check(!WindowEnumerator.listsWindows(of: "Helper", policy: nil, included: []), "skip an unknown owner")
 
 let game: pid_t = 100, other: pid_t = 200, own: pid_t = 300
 let shielding = Int(CGShieldingWindowLevel())
