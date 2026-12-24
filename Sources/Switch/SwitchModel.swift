@@ -279,17 +279,14 @@ final class SwitchModel: ObservableObject {
             cross.removeAll(where: rejected)
         }
         drop { quitPIDs.contains($0.pid) }
-        if SwitchPreferences.shared.hideMinimizedWindows {
-            drop { $0.isMinimized || $0.isHidden }
-        }
-        // A game a pick hid to get past it, after that filter: Switch hid it, not the user (#216).
-        // Excluded apps and the current display still apply, and a game with a listed window needs no row.
+        var hiddenApps: [WindowInfo] = []
         if mode == .allWindows || mode == .applications {
-            active += DisplayHolder.hiddenAppRows().filter { row in
-                !full.allPIDs.contains(row.pid) && !quitPIDs.contains(row.pid)
-                    && row.bundleID.map(SwitchPreferences.shared.blacklist.contains) != true
+            hiddenApps = DisplayHolder.hiddenAppRows().filter { row in
+                !quitPIDs.contains(row.pid) && row.bundleID.map(SwitchPreferences.shared.blacklist.contains) != true
             }
         }
+        WindowFilter.applyVisibility(active: &active, cross: &cross,
+                                     hideMinimized: SwitchPreferences.shared.hideMinimizedWindows, hiddenApps: hiddenApps)
         let exclusions = SwitchPreferences.shared.titleExclusions.map { $0.lowercased() }
         drop { WindowFilter.excludes($0, matching: exclusions) }
         if mode == .currentApp, let f = armFrontmostPID {

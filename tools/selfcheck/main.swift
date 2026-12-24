@@ -186,6 +186,22 @@ check("no second Window menu click", WindowFocuser.LandingStep.plan(skyLight: fa
 check("don't hide our target", DisplayHolder.isCandidate(front: 3, regular: true, target: 3, own: 1), false)
 check("ignore overlays", DisplayHolder.isCandidate(front: 3, regular: false, target: 4, own: 1), false)
 check("game row doesn't collide with another process", WindowInfo.appRowID(3) == WindowInfo.appRowID(4), false)
+let gameRow = WindowInfo(id: WindowInfo.appRowID(3), pid: 3, appName: "Game", bounds: .zero, title: "",
+                         isHidden: true, isWindowless: true, isSwitchHidden: true)
+let gameWindow = WindowInfo(id: 12, pid: 3, appName: "Game", bounds: .zero, title: "", isHidden: true)
+for elsewhere in [false, true] {
+    for hide in [false, true] {
+        var active = elsewhere ? [] : [gameWindow]
+        var cross = elsewhere ? [gameWindow] : []
+        WindowFilter.applyVisibility(active: &active, cross: &cross, hideMinimized: hide, hiddenApps: [gameRow])
+        check("return to game, cross Space \(elsewhere), hide minimized \(hide)", active + cross, [hide ? gameRow : gameWindow])
+    }
+}
+let hiddenByUser = WindowInfo(id: 13, pid: 4, appName: "Editor", bounds: .zero, title: "", isHidden: true)
+var frontRows = [hiddenByUser]
+var otherRows = [WindowInfo(id: 14, pid: 5, appName: "Browser", bounds: .zero, title: "", isMinimized: true)]
+WindowFilter.applyVisibility(active: &frontRows, cross: &otherRows, hideMinimized: true, hiddenApps: [gameRow])
+check("only Switch-hidden games get fallback rows", frontRows + otherRows, [gameRow])
 try checkInstallationMonitor()
 print("Installation replacement checks passed")
 print("\(count - failures) of \(count) checks passed")
