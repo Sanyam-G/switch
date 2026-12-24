@@ -83,9 +83,11 @@ enum DisplayHolder {
     /// is captured and a normal-level window of its covers all of it. Desktop-level windows, like Finder's, never count.
     static func heldDisplays(by pid: pid_t, windows: [[String: Any]], displays: [Display]) -> Set<CGDirectDisplayID> {
         var held = Set<CGDirectDisplayID>()
+        // A drag image can span the entire display and belongs to the source app (#228).
+        let dragLevel = Int(CGWindowLevelForKey(.draggingWindow))
         for d in windows {
             guard d[kCGWindowOwnerPID as String] as? pid_t == pid,
-                  let layer = d[kCGWindowLayer as String] as? Int,
+                  let layer = d[kCGWindowLayer as String] as? Int, layer != dragLevel,
                   (d[kCGWindowAlpha as String] as? Double ?? 0) > 0,
                   let bounds = (d[kCGWindowBounds as String] as? NSDictionary).flatMap({ CGRect(dictionaryRepresentation: $0) })
             else { continue }

@@ -36,15 +36,6 @@ enum WindowEnumerator {
         "universalControl", "ControlStrip", "ScreenshotCapture", "WindowManager"
     ]
 
-    private static let helperSuffixes: [String] = [
-        "Helper", " Helper (GPU)", " Helper (Plugin)",
-        "Agent",
-        "Service",
-        "Renderer", "(Renderer)",
-        "WebContent", "Networking",
-        "Extension"
-    ]
-
     private static let chromiumBundles: [String] = [
         "com.google.Chrome", "org.chromium.Chromium", "com.brave.Browser",
         "com.microsoft.edgemac", "company.thebrowser.Browser", "com.vivaldi.Vivaldi"
@@ -66,8 +57,9 @@ enum WindowEnumerator {
         titled ? size.width >= 100 && size.height >= 80 : size.width >= 400 && size.height >= 300
     }
 
-    private static func isHelperProcess(_ name: String) -> Bool {
-        helperSuffixes.contains { name.hasSuffix($0) }
+    // Regular apps can have names like "Hermes Agent" (#227).
+    static func listsWindows(of name: String, policy: NSApplication.ActivationPolicy?, included: [String]) -> Bool {
+        policy == .regular || SwitchPreferences.isIncluded(name, in: included)
     }
 
     // Read once per sweep, not once per CGWindowList pass.
@@ -548,8 +540,9 @@ enum WindowEnumerator {
             if skipApps.contains(appName) { continue }
             let (app, host) = sweep.owner(of: pid)
             // Menu-bar and helper processes stay out unless the user lists them (#63, #196).
-            if host == nil && (isHelperProcess(appName) || app?.activationPolicy != .regular)
-                && !SwitchPreferences.isIncluded(appName, in: sweep.includedAppNames) { continue }
+            if host == nil && !listsWindows(of: appName, policy: app?.activationPolicy, included: sweep.includedAppNames) {
+                continue
+            }
             let owner = host ?? app
             if sweep.blockedPIDs.contains(owner?.processIdentifier ?? pid) { continue }
             let title = d[kCGWindowName as String] as? String ?? ""

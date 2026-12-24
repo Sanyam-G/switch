@@ -1,7 +1,20 @@
 import Foundation
 
-/// Type to filter's matching and ranking. Kept out of SwitchModel so tools/bench can time it.
+/// Picker visibility and type-to-filter ranking.
 enum WindowFilter {
+    static func applyVisibility(active: inout [WindowInfo], cross: inout [WindowInfo],
+                                hideMinimized: Bool, hiddenApps: [WindowInfo]) {
+        if hideMinimized {
+            active.removeAll { $0.isMinimized || $0.isHidden }
+            cross.removeAll { $0.isMinimized || $0.isHidden }
+        }
+        // A game Switch hid still needs a way back when the filter removes its last window (#228).
+        for row in hiddenApps where !active.contains(where: { $0.pid == row.pid })
+            && !cross.contains(where: { $0.pid == row.pid }) {
+            active.append(row)
+        }
+    }
+
     /// An untitled row shows the app name until Accessibility supplies its title.
     static func excludes(_ window: WindowInfo, matching terms: [String]) -> Bool {
         guard !terms.isEmpty else { return false }

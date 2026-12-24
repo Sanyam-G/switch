@@ -1,4 +1,4 @@
-// Checks for DisplayHolder (#216). Built by tools/display-holder/run.sh from the app's own sources.
+// Window owner and display holder checks. Built by tools/display-holder/run.sh from the app's own sources.
 import AppKit
 
 var failures = 0
@@ -6,6 +6,14 @@ func check(_ ok: Bool, _ name: String) {
     print(ok ? "ok    \(name)" : "FAIL  \(name)")
     if !ok { failures += 1 }
 }
+
+// A Dock app can have the same name as a background helper (#227).
+for name in ["Hermes Agent", "Print Service", "Browser Extension", "Renderer", "Setup Helper"] {
+    check(WindowEnumerator.listsWindows(of: name, policy: .regular, included: []), "list the regular app \(name)")
+}
+check(!WindowEnumerator.listsWindows(of: "Hermes Agent", policy: .accessory, included: []), "skip accessory apps by default")
+check(WindowEnumerator.listsWindows(of: "Hermes Agent", policy: .accessory, included: ["hermes"]), "honour Always include apps")
+check(!WindowEnumerator.listsWindows(of: "Helper", policy: nil, included: []), "skip an unknown owner")
 
 let game: pid_t = 100, other: pid_t = 200, own: pid_t = 300
 let shielding = Int(CGShieldingWindowLevel())
@@ -25,6 +33,10 @@ func held(_ windows: [[String: Any]], _ displays: [DisplayHolder.Display]) -> Se
 }
 
 // What holds a display.
+let drag = window(game, layer: Int(CGWindowLevelForKey(.draggingWindow)), left.bounds)
+check(held([drag], [left]).isEmpty, "a drag image covering the display doesn't hold it")
+check(held([drag, window(game, layer: shielding, right.bounds)], [left, right]) == [2],
+      "a drag image on one display doesn't mask a game on the other")
 check(held([window(game, layer: shielding, left.bounds)], [left]) == [1], "borderless window at the shielding level holds its display")
 check(held([window(game, layer: 0, left.bounds)], [captured(left)]) == [1], "captured display with the game's window over it is held")
 check(held([window(game, layer: 0, left.bounds)], [left]) == [], "fullscreen Space window at level 0 on an uncaptured display is not held")
@@ -68,6 +80,8 @@ func hides(front regular: Bool = true, _ windows: [[String: Any]], _ displays: [
     DisplayHolder.shouldHide(front: game, regular: regular, target: t, own: own, windows: windows, displays: displays, pickerDisplay: picker)
 }
 let shield = [window(game, layer: shielding, left.bounds)]
+check(!hides([drag, window(game, layer: 0, belowNotch)], [left], onLeft, picker: 1),
+      "switching while dragging from a browser leaves the browser visible")
 check(hides(shield, [left], onLeft, picker: 1), "one display: a game at the shielding level is hidden")
 check(hides([window(game, layer: 0, left.bounds)], [captured(left)], onLeft, picker: 1), "one display: a game on a captured display is hidden")
 check(!hides([window(game, layer: 0, left.bounds)], [left], onLeft, picker: 1), "one display: a native fullscreen app is left alone")
